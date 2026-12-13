@@ -18,7 +18,9 @@ struct OperationError: LocalizedError {
 enum FileOps {
     /// Copies or moves one item into `directory`.
     /// `replace` moves the existing item to the Trash first, so nothing is lost for good.
-    static func perform(_ kind: OperationKind, source: URL, into directory: URL, policy: ConflictPolicy) throws {
+    static func perform(
+        _ kind: OperationKind, source: URL, into directory: URL, policy: ConflictPolicy, meter: TransferMeter? = nil
+    ) throws {
         let fileManager = FileManager.default
         let source = source.standardizedFileURL
         let directory = directory.standardizedFileURL
@@ -43,9 +45,13 @@ enum FileOps {
             }
         }
 
-        switch kind {
-        case .copy: try fileManager.copyItem(at: source, to: target)
-        case .move: try fileManager.moveItem(at: source, to: target)
+        // The system does not say how far a copy is, so the growing result is weighed instead.
+        let destination = target
+        try SizeProbe.poll(meter, sample: { SizeProbe.size(of: destination) }) {
+            switch kind {
+            case .copy: try fileManager.copyItem(at: source, to: destination)
+            case .move: try fileManager.moveItem(at: source, to: destination)
+            }
         }
     }
 
@@ -64,8 +70,19 @@ enum FileOps {
         }
     }
 
+    /// The URL itself when nothing is there yet, otherwise the next free numbered name.
+    static func freeURL(for url: URL) -> URL {
+        FileManager.default.fileExists(atPath: url.path) ? uniqueURL(for: url) : url
+    }
+
     /// True when `url` is `ancestor` itself or lies somewhere below it.
     static func isInside(_ url: URL, ancestor: URL) -> Bool {
+        guard url.isRemote == ancestor.isRemote else { return false }
+        if url.isRemote {
+            guard url.connectionID == ancestor.connectionID else { return false }
+            let path = url.remotePath, base = ancestor.remotePath
+            return path == base || path.hasPrefix(base == "/" ? "/" : base + "/")
+        }
         let path = canonicalPath(url)
         let base = itemPath(ancestor)
         return path == base || path.hasPrefix(base.hasSuffix("/") ? base : base + "/")
@@ -78,7 +95,8 @@ enum FileOps {
     /// The real path of a folder, with symbolic links resolved, so that
     /// "/var/x" and "/private/var/x" compare as the same place.
     static func canonicalPath(_ url: URL) -> String {
-        url.standardizedFileURL.resolvingSymlinksInPath().path
+        if url.isRemote { return url.locationKey }
+        return url.standardizedFileURL.resolvingSymlinksInPath().path
     }
 
     /// The real path of an item without following the item itself, in case it is a link.
@@ -90,19 +108,72 @@ enum FileOps {
     }
 }
 
-/// A running copy or move, shown in the progress bar at the bottom of the window.
+/// A running copy, move, delete or download, shown in the progress card at the bottom of the window.
 @MainActor @Observable
 final class FileOperation: Identifiable {
     let id = UUID()
-    let kind: OperationKind
+    /// "Copying", "Moving", …
+    let verb: String
+    let symbol: String
     let total: Int
     var completed = 0
     var currentName = ""
-    var isCancelled = false
+    private(set) var isCancelled = false
     var errors: [String] = []
+    /// Stops a transfer with a server right away instead of after the current item.
+    let token = CancelToken()
+    /// Where the work reports the bytes it has moved.
+    let meter = TransferMeter()
+    var bytesDone: Int64 = 0
+    /// Nil when the size is not known up front, as for a folder on a server.
+    var bytesTotal: Int64?
+    var bytesPerSecond: Double = 0
 
-    init(kind: OperationKind, total: Int) {
-        self.kind = kind
+    /// How far along, from 0 to 1: by bytes when the size is known, otherwise by items.
+    var fraction: Double {
+        if let bytesTotal, bytesTotal > 0, bytesDone > 0 {
+            return min(Double(bytesDone) / Double(bytesTotal), 1)
+        }
+        return Double(completed) / Double(max(total, 1))
+    }
+
+    /// "3 of 12 · 45 MB of 120 MB · 2,1 MB/s · about 40 s left"
+    var detail: String {
+        var parts = ["\(completed) of \(total)"]
+        guard bytesDone > 0 else { return parts[0] }
+        let known = bytesTotal.flatMap { $0 >= bytesDone ? $0 : nil }
+        parts.append(known.map { "\(ProgressText.bytes(bytesDone)) of \(ProgressText.bytes($0))" } ?? ProgressText.bytes(bytesDone))
+        if bytesPerSecond >= 1 {
+            parts.append("\(ProgressText.bytes(Int64(bytesPerSecond)))/s")
+            if let known, known > bytesDone {
+                parts.append("\(ProgressText.duration(Double(known - bytesDone) / bytesPerSecond)) left")
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    init(verb: String, symbol: String, total: Int) {
+        self.verb = verb
+        self.symbol = symbol
         self.total = total
+    }
+
+    convenience init(kind: OperationKind, total: Int) {
+        self.init(
+            verb: kind == .copy ? "Copying" : "Moving",
+            symbol: kind == .copy ? "doc.on.doc.fill" : "arrowshape.turn.up.right.fill",
+            total: total
+        )
+    }
+
+    func cancel() {
+        isCancelled = true
+        token.cancel()
+    }
+
+    /// Records a failure for the summary shown at the end. Stopping on purpose is not a failure.
+    func note(_ error: Error, for name: String) {
+        guard !(error is CancelledError) else { return }
+        errors.append("\(name): \(error.localizedDescription)")
     }
 }

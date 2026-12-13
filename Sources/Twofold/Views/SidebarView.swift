@@ -1,20 +1,25 @@
 import SwiftUI
 
-/// Left menu: favourite folders and mounted volumes. Clicking one opens it in the active pane.
+/// Left menu: favourite folders, mounted volumes and saved servers. Clicking one opens it in the active pane.
 struct SidebarView: View {
     @Environment(AppState.self) private var app
 
     var body: some View {
-        let current = app.activePane.tab.url.path
+        let activeURL = app.activePane.tab.url
+        // A folder on a server never counts as one of the local places, even with the same path.
+        let current = activeURL.isRemote ? "" : activeURL.path
+        let currentKey = activeURL.locationKey
 
         List {
             Section("Favourites") {
                 ForEach(app.favorites, id: \.self) { url in
                     SidebarRow(
-                        symbol: Self.symbol(forFolder: url),
+                        symbol: url.isRemote ? "externaldrive.connected.to.line.below" : Self.symbol(forFolder: url),
                         name: name(of: url),
-                        path: url.path,
-                        isCurrent: url.path == current
+                        path: url.isRemote
+                            ? "\(Remotes.shared.name(for: url.connectionID)): \(url.remotePath)"
+                            : url.path,
+                        isCurrent: url.isRemote ? url.locationKey == currentKey : url.path == current
                     ) {
                         app.open(url)
                     }
@@ -45,8 +50,52 @@ struct SidebarView: View {
                     }
                 }
             }
+
+            if !app.connections.isEmpty {
+                Section("Connections") {
+                    ForEach(app.connections) { connection in
+                        SidebarRow(
+                            symbol: connection.kind == .sftp ? "lock.shield" : "network",
+                            name: connection.displayName,
+                            path: connection.summary,
+                            isCurrent: activeURL.connectionID == connection.id,
+                            isBusy: app.connectingID == connection.id
+                        ) {
+                            app.connect(connection)
+                        }
+                        .contextMenu {
+                            Button("Open in New Tab") { app.connect(connection, in: .newTab) }
+                            Button("Open in Other Pane") { app.connect(connection, in: .otherPane) }
+                            Divider()
+                            if connection.kind == .sftp {
+                                Button("Open Terminal") { app.openTerminal(on: connection, folder: nil) }
+                            }
+                            Button("Edit…") { app.editingConnection = connection }
+                            Button("Disconnect") { app.disconnect(connection) }
+                                .disabled(!app.isShowing(connection))
+                            Divider()
+                            Button("Remove…") { app.deleteConnection(connection) }
+                        }
+                    }
+                }
+            }
         }
         .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button {
+                app.newConnection()
+            } label: {
+                Label("New Connection", systemImage: "plus.circle")
+                    .font(.system(size: 12))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .help("Add an SFTP or FTP server (⌘K)")
+        }
         .dropDestination(for: URL.self) { urls, _ in
             app.addFavorites(urls)
             return true
@@ -54,7 +103,10 @@ struct SidebarView: View {
     }
 
     private func name(of url: URL) -> String {
-        url.path == "/" ? FileManager.default.displayName(atPath: "/") : url.lastPathComponent
+        if url.isRemote {
+            return url.remotePath == "/" ? Remotes.shared.name(for: url.connectionID) : url.lastPathComponent
+        }
+        return url.path == "/" ? FileManager.default.displayName(atPath: "/") : url.lastPathComponent
     }
 
     private static func symbol(forFolder url: URL) -> String {
@@ -79,6 +131,7 @@ private struct SidebarRow: View {
     let name: String
     let path: String
     let isCurrent: Bool
+    var isBusy = false
     var onEject: (() -> Void)?
     let action: () -> Void
 
@@ -101,6 +154,10 @@ private struct SidebarRow: View {
             }
             .buttonStyle(.plain)
 
+            if isBusy {
+                ProgressView()
+                    .controlSize(.small)
+            }
             if let onEject {
                 Button(action: onEject) {
                     Image(systemName: "eject.fill").font(.system(size: 10))

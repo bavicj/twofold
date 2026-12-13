@@ -4,8 +4,10 @@ struct ContentView: View {
     @Environment(AppState.self) private var app
 
     var body: some View {
+        @Bindable var app = app
         let tab = app.activePane.tab
         let selectionCount = tab.selection.count
+        let isRemote = tab.isRemote
 
         NavigationSplitView {
             SidebarView()
@@ -23,7 +25,19 @@ struct ContentView: View {
                 }
                 .animation(.spring(duration: 0.3), value: app.operations.isEmpty)
                 .navigationTitle(tab.title)
-                .navigationSubtitle(tab.url.deletingLastPathComponent().path)
+                .navigationSubtitle(tab.location)
+                .sheet(item: $app.editingConnection) { connection in
+                    ConnectionEditor(connection: connection)
+                        .environment(app)
+                }
+                .sheet(item: $app.renaming) { request in
+                    BatchRenameSheet(request: request)
+                        .environment(app)
+                }
+                .sheet(item: $app.comparison) { comparison in
+                    CompareSheet(comparison: comparison)
+                        .environment(app)
+                }
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
                         toolbarButton("New Folder", "folder.badge.plus", help: "New Folder (F7)") {
@@ -40,15 +54,19 @@ struct ContentView: View {
                         toolbarButton("Rename", "pencil", help: "Rename (F2)") {
                             app.renameSelection()
                         }
-                        .disabled(selectionCount != 1)
-                        toolbarButton("Trash", "trash", help: "Move to Trash (F8 or ⌘⌫)") {
+                        .disabled(selectionCount == 0)
+                        toolbarButton(
+                            isRemote ? "Delete" : "Trash",
+                            "trash",
+                            help: isRemote ? "Delete from the Server (F8 or ⌘⌫)" : "Move to Trash (F8 or ⌘⌫)"
+                        ) {
                             app.trashSelection()
                         }
                         .disabled(selectionCount == 0)
                         toolbarButton("Quick Look", "eye", help: "Quick Look (Space)") {
                             NSApp.sendAction(#selector(PaneTableView.toggleQuickLook(_:)), to: nil, from: nil)
                         }
-                        .disabled(selectionCount == 0)
+                        .disabled(selectionCount == 0 || isRemote)
 
                         Menu {
                             Toggle("Show Hidden Files", isOn: Binding(
@@ -56,9 +74,13 @@ struct ContentView: View {
                                 set: { _ in app.toggleHidden() }
                             ))
                             Button("Reload") { app.reloadAll() }
+                            Button("Filter by Name") { app.showFilter() }
                             Divider()
                             Button("Show Same Folder in Other Pane") { app.openInOtherPane(tab.url) }
+                            Button("Compare Folders…") { app.compareFolders() }
                             Button("Go to Folder…") { app.goToFolder() }
+                            Divider()
+                            Button("New Connection…") { app.newConnection() }
                         } label: {
                             Label("View Options", systemImage: "ellipsis.circle")
                         }
@@ -130,20 +152,22 @@ private struct OperationsToast: View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(app.operations) { operation in
                 HStack(spacing: 12) {
-                    Image(systemName: operation.kind == .copy ? "doc.on.doc.fill" : "arrowshape.turn.up.right.fill")
+                    Image(systemName: operation.symbol)
                         .foregroundStyle(Color.accentColor)
+                        .frame(width: 22)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("\(operation.kind == .copy ? "Copying" : "Moving") “\(operation.currentName)”")
+                        Text("\(operation.verb) “\(operation.currentName)”")
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        ProgressView(value: Double(operation.completed), total: Double(max(operation.total, 1)))
-                        Text("\(operation.completed) of \(operation.total)")
+                        ProgressView(value: operation.fraction)
+                        Text(operation.detail)
+                            .lineLimit(1)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }
                     Button {
-                        operation.isCancelled = true
+                        operation.cancel()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.title3)
@@ -151,7 +175,7 @@ private struct OperationsToast: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
                     .disabled(operation.isCancelled)
-                    .help("Cancel after the current item")
+                    .help("Cancel")
                 }
             }
         }

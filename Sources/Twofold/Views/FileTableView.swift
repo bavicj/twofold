@@ -1,6 +1,12 @@
 import AppKit
 import Quartz
 import SwiftUI
+import UniformTypeIdentifiers
+
+extension NSPasteboard.PasteboardType {
+    /// Items on a server being dragged between Twofold's panes. Other apps do not know this type.
+    static let twofoldRemoteItem = NSPasteboard.PasteboardType("app.twofold.remote-item")
+}
 
 /// The file list of one pane. It wraps NSTableView for keyboard control,
 /// type-to-select, drag and drop, and Quick Look.
@@ -14,6 +20,7 @@ struct FileTableView: NSViewRepresentable {
     let ascending: Bool
     let isActive: Bool
     let focusRequest: Int
+    let renameRequest: Int
 
     private static let columns: [(id: String, title: String, width: CGFloat, minWidth: CGFloat)] = [
         ("name", "Name", 260, 140),
@@ -55,7 +62,7 @@ struct FileTableView: NSViewRepresentable {
         table.delegate = context.coordinator
         table.target = context.coordinator
         table.doubleAction = #selector(Coordinator.doubleClicked(_:))
-        table.registerForDraggedTypes([.fileURL])
+        table.registerForDraggedTypes([.fileURL, .twofoldRemoteItem])
         table.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
         table.setDraggingSourceOperationMask([.copy, .move, .link, .delete], forLocal: false)
 
@@ -79,7 +86,7 @@ struct FileTableView: NSViewRepresentable {
 
 extension FileTableView {
     @MainActor
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate,
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate,
         @preconcurrency QLPreviewPanelDataSource, @preconcurrency QLPreviewPanelDelegate
     {
         let app: AppState
@@ -91,6 +98,10 @@ extension FileTableView {
         private var items: [FileItem] = []
         private var shownVersion = -1
         private var lastFocusRequest = -1
+        private var lastRenameRequest: Int
+        /// The name being edited in place, with the item it belongs to.
+        private var editing: (item: FileItem, field: NSTextField)?
+        private var editCancelled = false
         /// True while the table is being brought in line with the model, to ignore its callbacks.
         private var syncing = false
         private var fitting = false
@@ -106,6 +117,7 @@ extension FileTableView {
         init(app: AppState, side: Side) {
             self.app = app
             self.side = side
+            lastRenameRequest = app.renameRequest
         }
 
         func update(_ view: FileTableView) {
@@ -114,8 +126,14 @@ extension FileTableView {
             defer { syncing = false }
 
             let tabChanged = tab?.id != view.tab.id
+            if tabChanged, editing != nil {
+                // Another tab takes over the list: what was being typed is dropped, not applied.
+                editCancelled = true
+                endRename(commit: false)
+            }
             tab = view.tab
-            if tabChanged || shownVersion != view.version {
+            // While a name is being typed the rows stay put; they catch up when the typing ends.
+            if tabChanged || (shownVersion != view.version && editing == nil) {
                 shownVersion = view.version
                 items = view.tab.items
                 table.reloadData()
@@ -146,6 +164,91 @@ extension FileTableView {
                 }
             }
             lastFocusRequest = view.focusRequest
+
+            if lastRenameRequest != view.renameRequest {
+                lastRenameRequest = view.renameRequest
+                if view.isActive {
+                    DispatchQueue.main.async { [weak self] in self?.beginRename() }
+                }
+            }
+        }
+
+        // MARK: Renaming in place
+
+        /// Turns the selected row's name into a text field, with the name selected up to its extension.
+        func beginRename() {
+            guard editing == nil, let table, table.selectedRowIndexes.count == 1 else { return }
+            let row = table.selectedRow
+            guard items.indices.contains(row),
+                  let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView,
+                  let field = cell.textField else { return }
+            let item = items[row]
+            table.scrollRowToVisible(row)
+
+            field.isEditable = true
+            field.delegate = self
+            field.drawsBackground = true
+            field.backgroundColor = .textBackgroundColor
+            field.textColor = .labelColor
+            field.lineBreakMode = .byClipping
+            field.cell?.isScrollable = true
+            editing = (item, field)
+            editCancelled = false
+
+            guard table.window?.makeFirstResponder(field) == true else {
+                endRename(commit: false)
+                return
+            }
+            let stem = item.isDirectory ? item.name : (item.name as NSString).deletingPathExtension
+            field.currentEditor()?.selectedRange = NSRange(location: 0, length: (stem as NSString).length)
+        }
+
+        private func endRename(commit: Bool) {
+            guard let (item, field) = editing else { return }
+            editing = nil
+            let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+            field.isEditable = false
+            field.delegate = nil
+            field.drawsBackground = false
+            field.lineBreakMode = .byTruncatingMiddle
+            field.cell?.isScrollable = false
+            // Until the folder is listed again the row shows the old name; a failed rename leaves it there.
+            field.stringValue = item.name
+            if commit, !name.isEmpty, name != item.name {
+                activate()
+                app.rename(item, to: name)
+            }
+            // Show what changed in the folder while the name was being typed.
+            if let tab, let table, shownVersion != tab.version {
+                let wasSyncing = syncing
+                syncing = true
+                shownVersion = tab.version
+                items = tab.items
+                table.reloadData()
+                var wanted = IndexSet()
+                for (index, item) in items.enumerated() where tab.selection.contains(item.url) { wanted.insert(index) }
+                table.selectRowIndexes(wanted, byExtendingSelection: false)
+                syncing = wasSyncing
+            }
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            let movement = notification.userInfo?["NSTextMovement"] as? Int
+            endRename(commit: !editCancelled)
+            // After Return, Tab or Esc the keyboard goes back to the list.
+            if editCancelled || movement == NSTextMovement.return.rawValue || movement == NSTextMovement.tab.rawValue {
+                DispatchQueue.main.async { [weak table] in
+                    guard let table else { return }
+                    table.window?.makeFirstResponder(table)
+                }
+            }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard editing != nil, selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+            editCancelled = true
+            table?.window?.makeFirstResponder(table)
+            return true
         }
 
         // MARK: Column widths
@@ -199,7 +302,7 @@ extension FileTableView {
             switch id.rawValue {
             case "name":
                 cell.textField?.stringValue = item.name
-                cell.imageView?.image = NSWorkspace.shared.icon(forFile: item.url.path)
+                cell.imageView?.image = Self.icon(for: item)
             case "size":
                 cell.textField?.stringValue = item.size.map {
                     ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
@@ -211,6 +314,12 @@ extension FileTableView {
             }
             cell.alphaValue = item.isHidden ? 0.5 : 1
             return cell
+        }
+
+        private static func icon(for item: FileItem) -> NSImage {
+            guard item.url.isRemote else { return NSWorkspace.shared.icon(forFile: item.url.path) }
+            // Nothing on this Mac to ask, so go by the kind of item and its extension.
+            return NSWorkspace.shared.icon(for: item.isDirectory ? .folder : FileItem.type(forName: item.name))
         }
 
         private static func makeCell(_ id: NSUserInterfaceItemIdentifier) -> NSTableCellView {
@@ -313,6 +422,9 @@ extension FileTableView {
             case 97: app.moveToOtherPane()        // F6
             case 98: app.newFolder()              // F7
             case 100: app.trashSelection()        // F8
+            case 53:                              // Esc ends filtering
+                guard let tab, tab.isFilterShown else { return false }
+                tab.clearFilter()
             default: return false
             }
             return true
@@ -326,6 +438,11 @@ extension FileTableView {
         // MARK: Quick Look
 
         func toggleQuickLook() {
+            // Quick Look needs the file on this Mac.
+            guard tab?.isRemote != true else {
+                NSSound.beep()
+                return
+            }
             guard let panel = QLPreviewPanel.shared() else { return }
             if QLPreviewPanel.sharedPreviewPanelExists(), panel.isVisible {
                 panel.orderOut(nil)
@@ -335,7 +452,7 @@ extension FileTableView {
         }
 
         func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
-            selectedItems.count
+            tab?.isRemote == true ? 0 : selectedItems.count
         }
 
         func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
@@ -353,12 +470,23 @@ extension FileTableView {
         // MARK: Drag and drop
 
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-            items.indices.contains(row) ? items[row].url as NSURL : nil
+            guard items.indices.contains(row) else { return nil }
+            let url = items[row].url
+            guard url.isRemote else { return url as NSURL }
+            let item = NSPasteboardItem()
+            item.setString(url.absoluteString, forType: .twofoldRemoteItem)
+            return item
         }
 
         private func droppedURLs(_ info: NSDraggingInfo) -> [URL] {
+            let pasteboard = info.draggingPasteboard
+            let remote = (pasteboard.pasteboardItems ?? [])
+                .compactMap { $0.string(forType: .twofoldRemoteItem) }
+                .compactMap { URL(string: $0) }
+                .filter(\.isRemote)
+            if !remote.isEmpty { return remote }
             let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-            return info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
+            return pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
         }
 
         /// Where a drop would land and whether it copies or moves; nil when it makes no sense.
@@ -378,11 +506,17 @@ extension FileTableView {
             // A folder cannot be dropped into itself or its own subfolders.
             if urls.contains(where: { FileOps.isInside(directory, ancestor: $0) }) { return nil }
 
-            let sameVolume = Self.volumeID(urls[0]) == Self.volumeID(directory)
+            // Dragging moves within one disk or one server, and copies everywhere else.
+            let sameVolume: Bool
+            if urls[0].isRemote || directory.isRemote {
+                sameVolume = urls[0].connectionID == directory.connectionID
+            } else {
+                sameVolume = Self.volumeID(urls[0]) == Self.volumeID(directory)
+            }
             let mask = info.draggingSourceOperationMask
             let wantsCopy = NSEvent.modifierFlags.contains(.option) || !sameVolume || !mask.contains(.move)
             let kind: OperationKind = wantsCopy ? .copy : .move
-            if kind == .move, urls.allSatisfy({ FileOps.sameFolder($0.deletingLastPathComponent(), directory) }) {
+            if kind == .move, urls.allSatisfy({ FileOps.sameFolder($0.parentLocation, directory) }) {
                 return nil
             }
             return (kind, urls, directory, onRow)
@@ -429,41 +563,62 @@ extension FileTableView {
             let singleFolder = single.flatMap { $0.isBrowsable ? $0 : nil }
             let app = self.app
 
+            let isRemote = tab.isRemote
+
             if !selected.isEmpty {
                 menu.addItem(ActionMenuItem("Open") { app.openSelection() })
                 if let folder = singleFolder {
                     menu.addItem(ActionMenuItem("Open in New Tab") { app.openInNewTab(folder.url) })
                     menu.addItem(ActionMenuItem("Open in Other Pane") { app.openInOtherPane(folder.url) })
                 }
-                menu.addItem(ActionMenuItem("Quick Look") { [weak self] in self?.toggleQuickLook() })
+                if !isRemote {
+                    menu.addItem(ActionMenuItem("Quick Look") { [weak self] in self?.toggleQuickLook() })
+                }
                 menu.addItem(.separator())
                 menu.addItem(ActionMenuItem("Copy to Other Pane") { app.copyToOtherPane() })
                 menu.addItem(ActionMenuItem("Move to Other Pane") { app.moveToOtherPane() })
-                if single != nil {
-                    menu.addItem(ActionMenuItem("Rename…") { app.renameSelection() })
+                menu.addItem(ActionMenuItem(single != nil ? "Rename" : "Rename \(selected.count) Items…") {
+                    app.renameSelection()
+                })
+                menu.addItem(ActionMenuItem(isRemote ? "Delete…" : "Move to Trash") { app.trashSelection() })
+                if !isRemote {
+                    menu.addItem(.separator())
+                    menu.addItem(ActionMenuItem(single != nil ? "Compress" : "Compress \(selected.count) Items") {
+                        app.compressSelection()
+                    })
+                    if app.selectionHasArchive {
+                        menu.addItem(ActionMenuItem("Extract Here") { app.extractSelection(toOtherPane: false) })
+                        if !app.otherPane.tab.isRemote {
+                            menu.addItem(ActionMenuItem("Extract to Other Pane") { app.extractSelection(toOtherPane: true) })
+                        }
+                    }
                 }
-                menu.addItem(ActionMenuItem("Move to Trash") { app.trashSelection() })
                 menu.addItem(.separator())
-                menu.addItem(ActionMenuItem("Copy") { app.copyToPasteboard() })
+                if !isRemote {
+                    menu.addItem(ActionMenuItem("Copy") { app.copyToPasteboard() })
+                }
             }
             menu.addItem(ActionMenuItem("Paste") { app.pasteFromPasteboard() })
             menu.addItem(ActionMenuItem(selected.count > 1 ? "Copy Paths" : "Copy Path") { app.copyPaths() })
             menu.addItem(.separator())
 
-            let revealTargets = selected.isEmpty ? [tab.url] : selected.map(\.url)
-            menu.addItem(ActionMenuItem("Reveal in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting(revealTargets)
-            })
+            if !isRemote {
+                let revealTargets = selected.isEmpty ? [tab.url] : selected.map(\.url)
+                menu.addItem(ActionMenuItem("Reveal in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting(revealTargets)
+                })
+            }
             let terminalFolder = singleFolder?.url ?? tab.url
-            menu.addItem(ActionMenuItem("Open in Terminal") {
-                let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
-                NSWorkspace.shared.open([terminalFolder], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
-            })
+            if !isRemote || Remotes.shared.connection(tab.url.connectionID ?? UUID())?.kind == .sftp {
+                menu.addItem(ActionMenuItem("Open in Terminal") { app.openTerminal(at: terminalFolder) })
+            }
             let favorite = singleFolder?.url ?? tab.url
             if !app.isFavorite(favorite) {
                 menu.addItem(ActionMenuItem("Add to Favourites") { app.addFavorites([favorite]) })
+                menu.addItem(.separator())
+            } else if !isRemote {
+                menu.addItem(.separator())
             }
-            menu.addItem(.separator())
             menu.addItem(ActionMenuItem("New Folder…") { app.newFolder() })
             return menu
         }

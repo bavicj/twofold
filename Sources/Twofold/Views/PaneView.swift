@@ -14,6 +14,9 @@ struct PaneView: View {
         VStack(spacing: 0) {
             TabStrip(pane: pane, isActive: isActive) { app.focus(side) }
             PathBar(tab: tab) { app.focus(side) }
+            if tab.isFilterShown {
+                FilterBar(tab: tab, side: side)
+            }
             Divider().opacity(0.6)
             FileTableView(
                 app: app,
@@ -24,7 +27,8 @@ struct PaneView: View {
                 sortKey: tab.sortKey,
                 ascending: tab.ascending,
                 isActive: isActive,
-                focusRequest: app.focusRequest
+                focusRequest: app.focusRequest,
+                renameRequest: app.renameRequest
             )
             .overlay { placeholder(for: tab) }
             Divider().opacity(0.6)
@@ -39,16 +43,36 @@ struct PaneView: View {
             )
         }
         .shadow(color: .black.opacity(isActive ? 0.10 : 0.04), radius: isActive ? 6 : 2, y: 1)
+        // A tab restored from last time reads its folder when it first comes into view.
+        .onChange(of: tab.id, initial: true) { tab.wake() }
         .animation(.easeOut(duration: 0.15), value: isActive)
     }
 
     @ViewBuilder
     private func placeholder(for tab: TabState) -> some View {
-        if let message = tab.errorMessage {
+        if tab.isRemote, tab.isLoading, tab.items.isEmpty {
+            VStack(spacing: 10) {
+                ProgressView()
+                Text("Loading from the server…")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .allowsHitTesting(false)
+        } else if let message = tab.errorMessage {
             ContentUnavailableView {
-                Label("This folder can't be shown", systemImage: "lock.slash")
+                Label(
+                    "This folder can't be shown",
+                    systemImage: tab.isRemote ? "wifi.exclamationmark" : "lock.slash"
+                )
             } description: {
-                Text(message)
+                Text(tab.isRemote ? message + "\nPress ⌘R to try again." : message)
+            }
+            .allowsHitTesting(false)
+        } else if tab.items.isEmpty, !tab.isLoading, tab.unfilteredCount > 0 {
+            ContentUnavailableView {
+                Label("No matches", systemImage: "magnifyingglass")
+            } description: {
+                Text("Nothing in this folder has “\(tab.filterText)” in its name. Press Esc to show everything.")
             }
             .allowsHitTesting(false)
         } else if tab.items.isEmpty, !tab.isLoading {
@@ -77,7 +101,8 @@ private struct TabStrip: View {
                     ForEach(Array(pane.tabs.enumerated()), id: \.element.id) { index, tab in
                         TabChip(
                             title: tab.title,
-                            path: tab.url.path,
+                            path: tab.location,
+                            isRemote: tab.isRemote,
                             isSelected: index == pane.activeIndex,
                             isActivePane: isActive,
                             canClose: pane.tabs.count > 1,
@@ -112,6 +137,7 @@ private struct TabStrip: View {
 private struct TabChip: View {
     let title: String
     let path: String
+    let isRemote: Bool
     let isSelected: Bool
     let isActivePane: Bool
     let canClose: Bool
@@ -122,7 +148,7 @@ private struct TabChip: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: isSelected ? "folder.fill" : "folder")
+            Image(systemName: isRemote ? "network" : (isSelected ? "folder.fill" : "folder"))
                 .font(.system(size: 11))
                 .foregroundStyle(isSelected && isActivePane ? Color.accentColor : Color.secondary)
             Text(title)
@@ -167,10 +193,23 @@ private struct PathBar: View {
     private struct Crumb: Identifiable {
         let url: URL
         let name: String
-        var id: String { url.path }
+        var id: String { url.locationKey }
     }
 
     private var crumbs: [Crumb] {
+        if let id = tab.url.connectionID {
+            // On a server the first crumb is the server itself.
+            var path = "/"
+            var result = [Crumb(
+                url: RemoteURL.make(id, path: path, isDirectory: true),
+                name: Remotes.shared.name(for: id)
+            )]
+            for part in tab.url.remotePath.split(separator: "/") {
+                path = RemoteURL.join(path, String(part))
+                result.append(Crumb(url: RemoteURL.make(id, path: path, isDirectory: true), name: String(part)))
+            }
+            return result
+        }
         var current = URL(fileURLWithPath: "/", isDirectory: true)
         var result = [Crumb(url: current, name: FileManager.default.displayName(atPath: "/"))]
         for part in tab.url.pathComponents.dropFirst() {
@@ -207,7 +246,10 @@ private struct PathBar: View {
             }
             // Keep the current folder in view when the path is longer than the bar.
             .onChange(of: tab.url, initial: true) { _, url in
-                proxy.scrollTo(url.path, anchor: .trailing)
+                // After the new crumbs are laid out; before that there is nothing to scroll to.
+                DispatchQueue.main.async {
+                    proxy.scrollTo(url.locationKey, anchor: .trailing)
+                }
             }
             }
         }
@@ -258,6 +300,65 @@ private struct CrumbButton: View {
     }
 }
 
+// MARK: - Filter
+
+/// A field above the list: only names containing what is typed stay listed.
+private struct FilterBar: View {
+    @Environment(AppState.self) private var app
+    let tab: TabState
+    let side: Side
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(tab.filterText.isEmpty ? Color.secondary : Color.accentColor)
+            TextField("Filter by name", text: Binding(
+                get: { tab.filterText },
+                set: { tab.setFilter($0) }
+            ))
+            .textFieldStyle(.plain)
+            .font(.system(size: 12))
+            .focused($isFocused)
+            // Return or ↓ hands the keyboard to the list, with the filter still on.
+            .onSubmit { app.focus(side) }
+            .onKeyPress(.downArrow) {
+                app.focus(side)
+                return .handled
+            }
+            .onExitCommand(perform: close)
+
+            Button(action: close) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 12))
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("Show everything again (Esc)")
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+        )
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
+        .onChange(of: app.filterFocusRequest, initial: true) {
+            if app.activeSide == side { isFocused = true }
+        }
+    }
+
+    private func close() {
+        tab.clearFilter()
+        app.focus(side)
+    }
+}
+
 // MARK: - Status
 
 private struct StatusBar: View {
@@ -266,6 +367,9 @@ private struct StatusBar: View {
     private var summary: String {
         let count = tab.items.count
         var text = count == 1 ? "1 item" : "\(count) items"
+        if !tab.filterText.isEmpty {
+            text = "\(count) of \(tab.unfilteredCount) items"
+        }
         let selected = tab.items.filter { tab.selection.contains($0.url) }
         if !selected.isEmpty {
             text += " · \(selected.count) selected"

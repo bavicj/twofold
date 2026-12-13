@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 enum SortKey: String {
     case name, size, modified, kind
@@ -45,6 +46,35 @@ extension FileItem {
             modified: values?.contentModificationDate,
             kind: values?.localizedTypeDescription ?? ""
         )
+    }
+
+    /// An item on a server. A link to a folder opens like a folder, but its address
+    /// stays that of a plain item, so deleting it removes the link and not the folder's contents.
+    init(entry: RemoteEntry, in folder: URL) {
+        let type = entry.isDirectory ? UTType.folder : Self.type(forName: entry.name)
+        var kind = type == .data ? "" : (type.localizedDescription ?? "")
+        if entry.isSymlink {
+            kind = entry.isDirectory ? "Link to folder" : "Link"
+        } else if kind.isEmpty {
+            let ext = (entry.name as NSString).pathExtension
+            kind = ext.isEmpty ? "Document" : "\(ext.uppercased()) file"
+        }
+        self.init(
+            url: folder.child(entry.name, isDirectory: entry.isDirectory && !entry.isSymlink),
+            name: entry.name,
+            isDirectory: entry.isDirectory,
+            isPackage: false,
+            isHidden: entry.name.hasPrefix("."),
+            size: entry.isDirectory ? nil : entry.size,
+            modified: entry.modified,
+            kind: kind
+        )
+    }
+
+    /// The kind of file a name stands for, judged by its extension alone.
+    static func type(forName name: String) -> UTType {
+        let ext = (name as NSString).pathExtension
+        return (ext.isEmpty ? nil : UTType(filenameExtension: ext)) ?? .data
     }
 
     /// Folders first, then by the chosen column; ties fall back to the name.

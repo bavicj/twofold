@@ -14,6 +14,7 @@ let package = Package(
             name: "TwofoldTests",
             dependencies: ["Twofold"],
             path: "Tests/TwofoldTests",
+            exclude: ["Support"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]
