@@ -2,7 +2,7 @@
 
 **A small, fast, native dual-pane file manager for macOS.**
 
-**[Website](https://bavicj.github.io/twofold/)** · **[Download the latest version](https://github.com/bavicj/twofold/releases/latest)**
+**[Website](https://bavicj.github.io/twofold/)** · **[Download the latest version](https://github.com/bavicj/twofold/releases/latest)** · **[Support Twofold](https://ko-fi.com/twofoldapp)**
 
 Twofold puts two folders side by side, each with its own tabs, and lets you copy and
 move files between them with a single key. The folders can be on your Mac or on an SFTP
@@ -345,6 +345,11 @@ itself, described at the top of `Services/Askpass.swift`.
 ## Contributing
 
 Issues and pull requests are welcome. Please run `swift test` before opening a pull request.
+
+## Support
+
+Twofold is free. If it saves you time and you would like to say thanks, you can
+[buy me a coffee on Ko-fi](https://ko-fi.com/twofoldapp).
 
 ## License
 
