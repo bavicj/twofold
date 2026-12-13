@@ -368,6 +368,15 @@ final class FTPClient: RemoteClient, @unchecked Sendable {
         try commands(["MKD \(path)"])
     }
 
+    /// FTP itself knows no permissions; most Unix servers take them through "SITE CHMOD".
+    func setPermissions(_ changes: [(path: String, mode: Int)], token: CancelToken?) throws {
+        do {
+            try commands(changes.map { "SITE CHMOD \(Permissions.octal($0.mode)) \($0.path)" }, token: token)
+        } catch let error as RemoteError {
+            throw RemoteError(message: "This server did not accept the change. Not every FTP server lets permissions be set.\n\(error.message)")
+        }
+    }
+
     func disconnect() {
         lock.lock()
         password = nil

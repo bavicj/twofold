@@ -100,6 +100,8 @@ private struct TabStrip: View {
                 HStack(spacing: 4) {
                     ForEach(Array(pane.tabs.enumerated()), id: \.element.id) { index, tab in
                         TabChip(
+                            // ⌘1 to ⌘9 act on the active pane, so only its tabs show a number.
+                            number: app.showsTabNumbers && isActive && index < 9 ? index + 1 : nil,
                             title: tab.title,
                             path: tab.location,
                             isRemote: tab.isRemote,
@@ -135,6 +137,8 @@ private struct TabStrip: View {
 }
 
 private struct TabChip: View {
+    /// The digit that ⌘ jumps to this tab with, shown in place of the icon while ⌘ is held.
+    let number: Int?
     let title: String
     let path: String
     let isRemote: Bool
@@ -151,6 +155,18 @@ private struct TabChip: View {
             Image(systemName: isRemote ? "network" : (isSelected ? "folder.fill" : "folder"))
                 .font(.system(size: 11))
                 .foregroundStyle(isSelected && isActivePane ? Color.accentColor : Color.secondary)
+                .opacity(number == nil ? 1 : 0)
+                // Drawn over the icon, so the tab keeps its width.
+                .overlay {
+                    if let number {
+                        Text("\(number)")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .frame(width: 15, height: 15)
+                            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .transition(.opacity)
+                    }
+                }
             Text(title)
                 .lineLimit(1)
                 .foregroundStyle(isSelected ? .primary : .secondary)
@@ -181,6 +197,7 @@ private struct TabChip: View {
         .onTapGesture(perform: select)
         .onHover { isHovering = $0 }
         .help(path)
+        .animation(.easeOut(duration: 0.12), value: number)
     }
 }
 

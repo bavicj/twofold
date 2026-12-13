@@ -48,8 +48,7 @@ enum Transfers {
         // Whatever happens, the next item starts counting from where this one stopped.
         defer { meter?.finishPart() }
         if !source.isRemote, !directory.isRemote {
-            try FileOps.perform(kind, source: source, into: directory, policy: policy, meter: meter)
-            return nil
+            return try FileOps.perform(kind, source: source, into: directory, policy: policy, meter: meter)?.lastPathComponent
         }
         if FileOps.isInside(directory, ancestor: source) {
             throw OperationError(message: "A folder cannot be copied or moved into itself.")

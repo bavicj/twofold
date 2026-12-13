@@ -347,6 +347,17 @@ final class SFTPClient: RemoteClient, @unchecked Sendable {
         try run(["mkdir \(try Self.quote(path))"])
     }
 
+    func setPermissions(_ changes: [(path: String, mode: Int)], token: CancelToken?) throws {
+        let commands = try changes.map { "chmod \(Permissions.octal($0.mode)) \(try Self.quote($0.path))" }
+        var start = 0
+        while start < commands.count {
+            if token?.isCancelled == true { throw CancelledError() }
+            let end = min(start + 400, commands.count)
+            try run(Array(commands[start..<end]), token: token)
+            start = end
+        }
+    }
+
     func disconnect() {
         stateLock.lock()
         connected = false

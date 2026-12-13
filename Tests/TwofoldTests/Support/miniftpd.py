@@ -77,7 +77,8 @@ class Session(threading.Thread):
         shown = name
         if is_link:
             shown += " -> " + os.readlink(os.path.join(folder, name))
-        return "%srwxr-xr-x   1 owner    group    %12d %s %s" % (kind, info.st_size, stamp, shown)
+        bits = "".join(letter if info.st_mode & flag else "-" for letter, flag in zip("rwxrwxrwx", [256, 128, 64, 32, 16, 8, 4, 2, 1]))
+        return "%s%s   1 owner    group    %12d %s %s" % (kind, bits, info.st_size, stamp, shown)
 
     def mlsd_line(self, folder, name):
         full = os.path.join(folder, name)
@@ -89,7 +90,8 @@ class Session(threading.Thread):
         else:
             kind = "file"
         stamp = time.strftime("%Y%m%d%H%M%S", time.gmtime(info.st_mtime))
-        return "type=%s;size=%d;modify=%s; %s" % (kind, info.st_size, stamp, name)
+        return "type=%s;size=%d;modify=%s;unix.mode=%04o;unix.owner=owner;unix.group=group; %s" % (
+            kind, info.st_size, stamp, info.st_mode & 0o7777, name)
 
     # -- main loop ---------------------------------------------------------
 
@@ -260,6 +262,16 @@ class Session(threading.Thread):
                 shutil.move(self.rename_from, self.real(arg))
                 self.rename_from = None
                 self.reply("250 Renamed")
+        elif command == "SITE":
+            words = arg.split(" ", 2)
+            if len(words) == 3 and words[0].upper() == "CHMOD":
+                try:
+                    os.chmod(self.real(words[2]), int(words[1], 8))
+                    self.reply("200 SITE CHMOD command successful")
+                except (OSError, ValueError):
+                    self.reply("550 Could not change permissions")
+            else:
+                self.reply("502 SITE command not implemented")
         else:
             self.reply("502 Command not implemented")
         return True

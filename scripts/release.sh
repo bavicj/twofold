@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
-ZIP="build/Twofold-$VERSION.zip"
+ZIP="${TWOFOLD_BUILD_DIR:-build}/Twofold-$VERSION.zip"
 TAG="v$VERSION"
 
 [ -f "$ZIP" ] || { echo "No $ZIP yet. Run scripts/build-app.sh and scripts/notarize.sh first." >&2; exit 1; }

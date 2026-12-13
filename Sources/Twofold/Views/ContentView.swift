@@ -34,6 +34,10 @@ struct ContentView: View {
                     BatchRenameSheet(request: request)
                         .environment(app)
                 }
+                .sheet(item: $app.info) { request in
+                    InfoSheet(request: request)
+                        .environment(app)
+                }
                 .sheet(item: $app.comparison) { comparison in
                     CompareSheet(comparison: comparison)
                         .environment(app)

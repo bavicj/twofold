@@ -8,6 +8,11 @@ struct RemoteEntry: Equatable {
     var isSymlink: Bool
     var size: Int64?
     var modified: Date?
+    /// The Unix permission bits (0o644), when the server's listing shows them.
+    var permissions: Int? = nil
+    /// As the listing names them: a name, or a number when the server gives only that.
+    var owner: String? = nil
+    var group: String? = nil
 }
 
 struct RemoteError: LocalizedError {
@@ -41,6 +46,8 @@ protocol RemoteClient: AnyObject, Sendable {
     func remove(_ path: String, isDirectory: Bool, token: CancelToken?) throws
     func rename(_ path: String, to newPath: String) throws
     func makeDirectory(_ path: String) throws
+    /// Changes Unix permissions, one item after another; stops at the first that fails.
+    func setPermissions(_ changes: [(path: String, mode: Int)], token: CancelToken?) throws
     func disconnect()
 }
 
@@ -100,7 +107,7 @@ enum ListingParser {
     private static let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
     private static let unixPattern = try! NSRegularExpression(
-        pattern: #"^([bcdlps?-])[rwxsStT?-]{9}\S?\s+.*?\s(\d+)\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{1,2}:\d{2}|\d{4})\s(.+)$"#,
+        pattern: #"^([bcdlps?-])([rwxsStT?-]{9})\S?\s+(.*?)\s(\d+)\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{1,2}:\d{2}|\d{4})\s(.+)$"#,
         options: [.caseInsensitive]
     )
     private static let dosPattern = try! NSRegularExpression(
@@ -135,10 +142,16 @@ enum ListingParser {
 
     /// `-rw-r--r--  1 owner group  1234 Dec 13 08:45 name`, or with a year instead of the time.
     static func unixLine(_ line: String, now: Date = Date()) -> RemoteEntry? {
-        guard let parts = groups(unixPattern, line),
-              let month = months.firstIndex(of: parts[2].lowercased()),
+        guard let all = groups(unixPattern, line) else { return nil }
+        // Type letter, then what the rest of this function reads: size, month, day, time or year, name.
+        let type = all[0]
+        let parts = [type] + Array(all[3...])
+        guard let month = months.firstIndex(of: parts[2].lowercased()),
               let day = Int(parts[3]) else { return nil }
-        let type = parts[0]
+        // Between the permissions and the size: link count, owner, group. Some servers leave the group out.
+        let middle = all[2].split(separator: " ").map(String.init)
+        let owner = middle.count >= 2 ? middle[1] : nil
+        let group = middle.count >= 3 ? middle[2] : nil
         var name = parts[5]
         if type == "l", let arrow = name.range(of: " -> ") {
             name = String(name[..<arrow.lowerBound])
@@ -174,7 +187,10 @@ enum ListingParser {
             isDirectory: type == "d",
             isSymlink: type == "l",
             size: type == "d" ? nil : Int64(parts[1]),
-            modified: modified
+            modified: modified,
+            permissions: Permissions.mode(fromListing: all[1]),
+            owner: owner,
+            group: group
         )
     }
 
@@ -228,7 +244,10 @@ enum ListingParser {
             isDirectory: isDirectory,
             isSymlink: isSymlink,
             size: isDirectory ? nil : facts["size"].flatMap { Int64($0) },
-            modified: modified
+            modified: modified,
+            permissions: facts["unix.mode"].flatMap { Int($0, radix: 8) }.map { $0 & 0o7777 },
+            owner: facts["unix.owner"] ?? facts["unix.uid"],
+            group: facts["unix.group"] ?? facts["unix.gid"]
         )
     }
 }

@@ -418,6 +418,7 @@ extension FileTableView {
             case 51: tab?.goUp()                  // Backspace
             case 117: app.trashSelection()        // Forward delete
             case 120: app.renameSelection()       // F2
+            case 118: app.editSelection()         // F4
             case 96: app.copyToOtherPane()        // F5
             case 97: app.moveToOtherPane()        // F6
             case 98: app.newFolder()              // F7
@@ -567,6 +568,11 @@ extension FileTableView {
 
             if !selected.isEmpty {
                 menu.addItem(ActionMenuItem("Open") { app.openSelection() })
+                if selected.contains(where: { !$0.isDirectory }) {
+                    menu.addItem(ActionMenuItem(app.editor.map { "Edit in \(ExternalApps.name(of: $0))" } ?? "Edit") {
+                        app.editSelection()
+                    })
+                }
                 if let folder = singleFolder {
                     menu.addItem(ActionMenuItem("Open in New Tab") { app.openInNewTab(folder.url) })
                     menu.addItem(ActionMenuItem("Open in Other Pane") { app.openInOtherPane(folder.url) })
@@ -581,6 +587,7 @@ extension FileTableView {
                     app.renameSelection()
                 })
                 menu.addItem(ActionMenuItem(isRemote ? "Delete…" : "Move to Trash") { app.trashSelection() })
+                menu.addItem(ActionMenuItem("Get Info") { app.showInfo() })
                 if !isRemote {
                     menu.addItem(.separator())
                     menu.addItem(ActionMenuItem(single != nil ? "Compress" : "Compress \(selected.count) Items") {

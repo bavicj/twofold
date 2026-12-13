@@ -85,10 +85,29 @@ final class AppState {
     var comparison: FolderComparison?
     /// The items being renamed together in the sheet, if any.
     var renaming: BatchRenameRequest?
+    /// The items whose details are on screen in the Info sheet, if any.
+    var info: InfoRequest?
+    /// What ⌘Z can take back, the latest action last.
+    private(set) var undoStack: [UndoRecord] = []
     /// Bumped to ask the active pane's list to let the selected name be edited in place.
     private(set) var renameRequest = 0
     /// The connection that is logging in right now, if any.
     private(set) var connectingID: UUID?
+    /// True while ⌘ is held by itself: the tabs of the active pane then show their numbers.
+    private(set) var showsTabNumbers = false
+    @ObservationIgnored private var commandHold: Task<Void, Never>?
+    #if DEBUG
+    /// Keeps the numbers up for a picture, whatever the keyboard does meanwhile.
+    @ObservationIgnored private var pinsTabNumbers = false
+    #endif
+    /// The terminal "Open in Terminal" uses.
+    var terminal: ExternalApps.Terminal {
+        didSet { UserDefaults.standard.set(terminal.rawValue, forKey: Keys.terminal) }
+    }
+    /// The app F4 opens files in; nil leaves each file to its usual app.
+    var editor: URL? {
+        didSet { UserDefaults.standard.set(editor?.path, forKey: Keys.editor) }
+    }
     @ObservationIgnored private var edits: RemoteEdits!
 
     private enum Keys {
@@ -96,6 +115,8 @@ final class AppState {
         static let favorites = "favorites"
         static let showHidden = "showHidden"
         static let activeSide = "activeSide"
+        static let terminal = "terminalApp"
+        static let editor = "editorApp"
         static func tabs(_ side: Side) -> String { "\(side.rawValue).tabs" }
         static func activeTab(_ side: Side) -> String { "\(side.rawValue).activeTab" }
     }
@@ -107,6 +128,11 @@ final class AppState {
         let home = Self.home
         let hidden = defaults.bool(forKey: Keys.showHidden)
         showHidden = hidden
+        // A terminal or editor that has been removed since falls back to the default.
+        let savedTerminal = defaults.string(forKey: Keys.terminal).flatMap(ExternalApps.Terminal.init(rawValue:))
+        terminal = savedTerminal.flatMap { $0.url == nil ? nil : $0 } ?? .terminal
+        editor = defaults.string(forKey: Keys.editor)
+            .flatMap { FileManager.default.fileExists(atPath: $0) ? URL(fileURLWithPath: $0) : nil }
 
         var savedConnections: [Connection] = []
         if let data = defaults.data(forKey: Keys.connections),
@@ -152,6 +178,18 @@ final class AppState {
                 )
             }
         )
+
+        // Holding ⌘ shows the tab numbers that ⌘1 to ⌘9 jump to.
+        NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            let held = event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command
+            MainActor.assumeIsolated { self?.commandKeyChanged(heldAlone: held) }
+            return event
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.commandKeyChanged(heldAlone: false) }
+        }
 
         refreshVolumes()
         let center = NSWorkspace.shared.notificationCenter
@@ -209,15 +247,50 @@ final class AppState {
         }
         let files = selected.filter { !$0.isBrowsable }
         if activePane.tab.isRemote {
-            openFromServer(files)
+            openFromServer(files, in: nil)
         } else {
             for item in files { NSWorkspace.shared.open(item.url) }
         }
     }
 
-    /// Fetches files from a server into a temporary folder and opens the copies.
-    /// Each copy is watched from then on: saving it sends it back to the server.
-    private func openFromServer(_ items: [FileItem]) {
+    /// F4: opens the selected files in the editor chosen in Settings. Folders are left alone.
+    func editSelection() {
+        let files = selectedItems().filter { !$0.isDirectory }
+        guard !files.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        if let editor, !FileManager.default.fileExists(atPath: editor.path) {
+            Dialogs.error(
+                "“\(ExternalApps.name(of: editor))” is no longer there",
+                "Choose another editor in Twofold › Settings."
+            )
+            return
+        }
+        if activePane.tab.isRemote {
+            openFromServer(files, in: editor)
+        } else {
+            open(files.map(\.url), in: editor)
+        }
+    }
+
+    /// Opens files on this Mac in one app, or each in its usual app when none is given.
+    private func open(_ files: [URL], in application: URL?) {
+        guard let application else {
+            for file in files { NSWorkspace.shared.open(file) }
+            return
+        }
+        NSWorkspace.shared.open(files, withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            guard let error else { return }
+            Task { @MainActor in
+                Dialogs.error("Could not open in “\(ExternalApps.name(of: application))”", error.localizedDescription)
+            }
+        }
+    }
+
+    /// Fetches files from a server into a temporary folder and opens the copies, in `application`
+    /// or in their usual app. Each copy is watched from then on: saving it sends it back to the server.
+    private func openFromServer(_ items: [FileItem], in application: URL?) {
         guard !items.isEmpty else { return }
         let operation = FileOperation(verb: "Opening", symbol: "arrow.down.circle.fill", total: items.count)
         operation.bytesTotal = items.allSatisfy { $0.size != nil } ? items.compactMap(\.size).reduce(0, +) : nil
@@ -245,7 +318,7 @@ final class AppState {
                 switch result {
                 case .success(let local):
                     edits.track(remote: item.url, local: local)
-                    NSWorkspace.shared.open(local)
+                    open([local], in: application)
                 case .failure(let error):
                     operation.note(error, for: item.name)
                 }
@@ -381,6 +454,25 @@ final class AppState {
         }
     }
 
+    /// The numbers appear after a short hold, so a quick ⌘C or ⌘T does not make them flash.
+    private func commandKeyChanged(heldAlone: Bool) {
+        #if DEBUG
+        if pinsTabNumbers { return }
+        #endif
+        commandHold?.cancel()
+        commandHold = nil
+        guard heldAlone else {
+            showsTabNumbers = false
+            return
+        }
+        guard !showsTabNumbers else { return }
+        commandHold = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            self?.showsTabNumbers = true
+        }
+    }
+
     func showNeighbourTab(_ offset: Int) {
         activePane.selectTab(offset: offset)
         focus(activeSide)
@@ -462,7 +554,10 @@ final class AppState {
             let source = item.url
             let folder = tab.url
             let target = folder.child(name, isDirectory: source.hasDirectoryPath)
-            runOnServer(failure: "Could not rename “\(item.name)”", in: tab, selecting: target) {
+            runOnServer(
+                failure: "Could not rename “\(item.name)”", in: tab, selecting: target,
+                onSuccess: { [weak self] in self?.remember(.rename, [(now: target, was: source)]) }
+            ) {
                 // Servers replace an existing item without asking, so look first.
                 if try Transfers.remoteNames(in: folder)[name] != nil {
                     throw OperationError(message: "“\(name)” already exists in this folder.")
@@ -474,6 +569,7 @@ final class AppState {
         let target = item.url.deletingLastPathComponent().appendingPathComponent(name)
         do {
             try FileManager.default.moveItem(at: item.url, to: target)
+            remember(.rename, [(now: target, was: item.url)])
             activePane.tab.reload(selecting: target)
         } catch {
             Dialogs.error("Could not rename “\(item.name)”", error.localizedDescription)
@@ -487,6 +583,7 @@ final class AppState {
         let operation = FileOperation(verb: "Renaming", symbol: "pencil.circle.fill", total: steps.count)
         operations.append(operation)
         Task {
+            var done: [(now: URL, was: URL)] = []
             for step in steps {
                 if operation.isCancelled { break }
                 operation.currentName = step.from
@@ -503,9 +600,15 @@ final class AppState {
                         }
                     }
                 }.value
-                if case .failure(let error) = result { operation.note(error, for: step.from) }
+                switch result {
+                case .success:
+                    done.append((now: folder.child(step.to, isDirectory: false), was: folder.child(step.from, isDirectory: false)))
+                case .failure(let error):
+                    operation.note(error, for: step.from)
+                }
                 operation.completed += 1
             }
+            remember(.rename, done)
             reloadTabs(touching: [folder])
             finish(operation, outcome: "renamed")
         }
@@ -516,6 +619,7 @@ final class AppState {
         failure: String,
         in tab: TabState,
         selecting: URL?,
+        onSuccess: (@MainActor () -> Void)? = nil,
         _ work: @escaping @Sendable () throws -> Void
     ) {
         Task {
@@ -527,8 +631,39 @@ final class AppState {
                     return error.localizedDescription
                 }
             }.value
-            if let message { Dialogs.error(failure, message) }
+            if let message { Dialogs.error(failure, message) } else { onSuccess?() }
             tab.reload(selecting: selecting)
+        }
+    }
+
+    /// ⌘I: shows the details and permissions of the selected items.
+    func showInfo() {
+        let selected = selectedItems()
+        guard !selected.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        info = InfoRequest(items: selected)
+    }
+
+    /// Gives items new permissions, as chosen in the Info sheet.
+    func setPermissions(_ mode: Int, of items: [FileItem], recursive: Bool) {
+        guard !items.isEmpty else { return }
+        let operation = FileOperation(verb: "Changing permissions of", symbol: "lock.fill", total: items.count)
+        operations.append(operation)
+        let token = operation.token
+        Task {
+            for item in items {
+                if operation.isCancelled { break }
+                operation.currentName = item.name
+                let result = await Task.detached {
+                    Result { try Permissions.apply(mode, to: item.url, recursive: recursive && item.isDirectory, token: token) }
+                }.value
+                if case .failure(let error) = result { operation.note(error, for: item.name) }
+                operation.completed += 1
+            }
+            reloadTabs(touching: items.map(\.url.parentLocation))
+            finish(operation, outcome: "changed")
         }
     }
 
@@ -552,11 +687,14 @@ final class AppState {
             deleteOnServer(urls, in: activePane.tab)
             return
         }
-        NSWorkspace.shared.recycle(urls) { _, error in
+        NSWorkspace.shared.recycle(urls) { trashed, error in
+            // Where each item went in the Trash, so that ⌘Z can bring it back.
+            let steps = urls.compactMap { url in trashed[url].map { (now: $0, was: url) } }
             Task { @MainActor in
                 if let error {
                     Dialogs.error("Could not move to the Trash", error.localizedDescription)
                 }
+                self.remember(.trash, steps)
                 self.reloadAll()
             }
         }
@@ -669,6 +807,7 @@ final class AppState {
             }.value
             let sampling = follow(operation)
             defer { sampling.cancel() }
+            var done: [(now: URL, was: URL)] = []
             for source in sources {
                 if operation.isCancelled { break }
                 operation.currentName = source.lastPathComponent
@@ -682,14 +821,130 @@ final class AppState {
                 }.value
                 switch result {
                 case .success(let name):
-                    if let name { taken[name] = source.hasDirectoryPath }
+                    if let name {
+                        taken[name] = source.hasDirectoryPath
+                        done.append((now: directory.child(name, isDirectory: source.hasDirectoryPath), was: source))
+                    }
                 case .failure(let error):
                     operation.note(error, for: source.lastPathComponent)
                 }
                 operation.completed += 1
             }
+            remember(kind == .copy ? .copy : .move, done)
             reloadTabs(touching: [directory] + sources.map(\.parentLocation))
             finish(operation, outcome: kind == .copy ? "copied" : "moved")
+        }
+    }
+
+    // MARK: Undo
+
+    /// "Undo Move of 3 Items", or plain "Undo" when there is nothing to take back.
+    var undoTitle: String { undoStack.last.map { "Undo \($0.title)" } ?? "Undo" }
+
+    private func remember(_ kind: UndoRecord.Kind, _ steps: [(now: URL, was: URL)]) {
+        guard !steps.isEmpty else { return }
+        undoStack.append(UndoRecord(kind: kind, steps: steps))
+        if undoStack.count > 30 { undoStack.removeFirst(undoStack.count - 30) }
+    }
+
+    /// ⌘Z: takes back the latest rename, move, copy or move to the Trash.
+    /// While text is being typed (a name, the filter), it undoes the typing instead.
+    func undo() {
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
+            editor.undoManager?.undo()
+            return
+        }
+        guard let record = undoStack.popLast() else {
+            NSSound.beep()
+            return
+        }
+        if record.kind == .copy {
+            removeCopies(record)
+        } else {
+            putBack(record)
+        }
+    }
+
+    /// ⇧⌘Z only ever applies to text: file actions are not redone.
+    func redo() {
+        guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else {
+            NSSound.beep()
+            return
+        }
+        editor.undoManager?.redo()
+    }
+
+    /// Moves or renames the items of a record back, latest step first.
+    private func putBack(_ record: UndoRecord) {
+        let steps = Array(record.steps.reversed())
+        let operation = FileOperation(verb: "Putting back", symbol: "arrow.uturn.backward.circle.fill", total: steps.count)
+        operations.append(operation)
+        let token = operation.token
+        Task {
+            for step in steps {
+                if operation.isCancelled { break }
+                operation.currentName = step.was.lastPathComponent
+                let result = await Task.detached {
+                    Result { try Undoing.putBack(step.now, to: step.was, token: token) }
+                }.value
+                if case .failure(let error) = result { operation.note(error, for: step.was.lastPathComponent) }
+                operation.completed += 1
+            }
+            reloadTabs(touching: steps.flatMap { [$0.now.parentLocation, $0.was.parentLocation] })
+            if let last = steps.last?.was {
+                for tab in allTabs where FileOps.sameFolder(tab.url, last.parentLocation) {
+                    tab.selection = Set(steps.map(\.was))
+                }
+            }
+            operations.removeAll { $0.id == operation.id }
+            guard !operation.errors.isEmpty else { return }
+            var detail = operation.errors.prefix(8).joined(separator: "\n")
+            if record.kind == .trash {
+                detail += "\n\nYou can also open the Trash in Finder, select the items and choose File › Put Back."
+            }
+            Dialogs.error("\(operation.errors.count) of \(operation.total) items could not be put back", detail)
+        }
+    }
+
+    /// Undoing a copy removes the copies: into the Trash on this Mac, for good on a server (after asking).
+    private func removeCopies(_ record: UndoRecord) {
+        let copies = record.steps.map(\.now)
+        guard let first = copies.first else { return }
+        if !first.isRemote {
+            NSWorkspace.shared.recycle(copies) { _, error in
+                Task { @MainActor in
+                    if let error { Dialogs.error("Could not move the copies to the Trash", error.localizedDescription) }
+                    self.reloadAll()
+                }
+            }
+            return
+        }
+        let server = Remotes.shared.name(for: first.connectionID)
+        guard Dialogs.confirm(
+            title: copies.count == 1
+                ? "Delete the copy “\(first.lastPathComponent)” from “\(server)”?"
+                : "Delete the \(copies.count) copies from “\(server)”?",
+            detail: "Undoing a copy removes what was copied. Servers have no Trash, so this cannot be undone.",
+            confirm: "Delete"
+        ) else {
+            undoStack.append(record)
+            return
+        }
+        let operation = FileOperation(verb: "Deleting", symbol: "trash.fill", total: copies.count)
+        operations.append(operation)
+        let token = operation.token
+        Task {
+            for url in copies {
+                if operation.isCancelled { break }
+                operation.currentName = url.lastPathComponent
+                let result = await Task.detached {
+                    Result { try Transfers.delete(url, token: token) }
+                }.value
+                if case .failure(let error) = result { operation.note(error, for: url.lastPathComponent) }
+                operation.completed += 1
+            }
+            reloadTabs(touching: [first.parentLocation])
+            finish(operation, outcome: "deleted")
         }
     }
 
@@ -780,9 +1035,10 @@ final class AppState {
     /// Opens Terminal in a folder: on this Mac directly, on an SFTP server through ssh.
     /// `folder` nil opens the server where it starts.
     func openTerminal(at place: URL) {
-        let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
         guard let id = place.connectionID else {
-            NSWorkspace.shared.open([place], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+            // Both Terminal and iTerm open a folder handed to them in a new window.
+            guard let application = terminalApplication() else { return }
+            NSWorkspace.shared.open([place], withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration())
             return
         }
         guard let connection = Remotes.shared.connection(id) else { return }
@@ -809,8 +1065,21 @@ final class AppState {
             Dialogs.error("Could not open a terminal", error.localizedDescription)
             return
         }
-        let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
-        NSWorkspace.shared.open([file], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+        guard let application = terminalApplication() else { return }
+        if terminal == .iterm {
+            if let problem = ExternalApps.runInITerm(file.path) {
+                Dialogs.error("Could not open iTerm", problem)
+            }
+            return
+        }
+        NSWorkspace.shared.open([file], withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// The chosen terminal app; says so when it has been removed.
+    private func terminalApplication() -> URL? {
+        if let url = terminal.url { return url }
+        Dialogs.error("\(terminal.name) is not installed", "Choose another terminal in Twofold › Settings.")
+        return nil
     }
 
     // MARK: Comparing the two panes
@@ -1114,6 +1383,11 @@ final class AppState {
 #if DEBUG
 extension AppState {
     /// Shows a half-finished progress card, for `--snapshot --demo`.
+    func debugShowTabNumbers() {
+        pinsTabNumbers = true
+        showsTabNumbers = true
+    }
+
     func debugShowSampleOperation() {
         let operation = FileOperation(kind: .copy, total: 12)
         operation.completed = 5

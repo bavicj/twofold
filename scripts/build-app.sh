@@ -6,12 +6,17 @@
 # ad-hoc signature, which is enough to run on this Mac.
 #   TWOFOLD_SIGN_IDENTITY="Developer ID Application: Company (TEAMID)"   pick a certificate
 #   TWOFOLD_SIGN_IDENTITY=-                                              force ad-hoc
+#
+# The app normally lands in build/. To keep a copy that is there (one you are running, say),
+# build somewhere else; scripts/notarize.sh and scripts/release.sh take the same setting:
+#   TWOFOLD_BUILD_DIR=build/next
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 swift build -c release
 
-APP="build/Twofold.app"
+OUT="${TWOFOLD_BUILD_DIR:-build}"
+APP="$OUT/Twofold.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/Twofold "$APP/Contents/MacOS/Twofold"
@@ -29,8 +34,13 @@ if [ -z "$IDENTITY" ] || [ "$IDENTITY" = "-" ]; then
     echo "Built $APP (ad-hoc signature: runs on this Mac only)"
 else
     # The hardened runtime and a timestamp are what Apple's notary service asks for.
-    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+    # The entitlements name the one thing the hardened runtime would otherwise forbid: asking iTerm to open a window.
+    codesign --force --options runtime --timestamp --entitlements Resources/Twofold.entitlements --sign "$IDENTITY" "$APP"
     codesign --verify --strict --verbose=2 "$APP"
     echo "Built $APP (signed: $IDENTITY)"
-    echo "Next: scripts/notarize.sh"
+    if [ "$OUT" = build ]; then
+        echo "Next: scripts/notarize.sh"
+    else
+        echo "Next: TWOFOLD_BUILD_DIR=$OUT scripts/notarize.sh"
+    fi
 fi

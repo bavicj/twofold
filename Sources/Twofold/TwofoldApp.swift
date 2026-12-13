@@ -66,8 +66,12 @@ struct TwofoldApp: App {
                 Divider()
                 Button("Open") { app.openSelection() }
                     .keyboardShortcut(.downArrow)
+                Button(app.editor.map { "Edit in \(ExternalApps.name(of: $0))" } ?? "Edit") { app.editSelection() }
+                    .keyboardShortcut(functionKey(NSF4FunctionKey), modifiers: [])
                 Button("Rename") { app.renameSelection() }
                     .keyboardShortcut(functionKey(NSF2FunctionKey), modifiers: [])
+                Button("Get Info") { app.showInfo() }
+                    .keyboardShortcut("i")
                 Button("Copy to Other Pane") { app.copyToOtherPane() }
                     .keyboardShortcut(functionKey(NSF5FunctionKey), modifiers: [])
                 Button("Move to Other Pane") { app.moveToOtherPane() }
@@ -81,6 +85,13 @@ struct TwofoldApp: App {
                 Divider()
                 Button("Compare Folders…") { app.compareFolders() }
                     .keyboardShortcut("d", modifiers: [.command, .shift])
+            }
+
+            CommandGroup(replacing: .undoRedo) {
+                Button(app.undoTitle) { app.undo() }
+                    .keyboardShortcut("z")
+                Button("Redo") { app.redo() }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
             }
 
             CommandGroup(after: .toolbar) {
@@ -125,6 +136,11 @@ struct TwofoldApp: App {
                 Button("Switch Pane") { app.focus(app.activeSide.other) }
                 Button("Show Same Folder in Other Pane") { app.openInOtherPane(app.activePane.tab.url) }
             }
+        }
+
+        Settings {
+            SettingsView()
+                .environment(app)
         }
     }
 

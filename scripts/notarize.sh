@@ -8,10 +8,12 @@
 #        xcrun notarytool store-credentials twofold-notary --apple-id <you> --team-id <TEAMID>
 #      (asks for an app-specific password from account.apple.com; it is kept in the keychain).
 #   TWOFOLD_NOTARY_PROFILE=<name>   use another profile name
+#   TWOFOLD_BUILD_DIR=<folder>      where scripts/build-app.sh put the app, if not build/
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP="build/Twofold.app"
+OUT="${TWOFOLD_BUILD_DIR:-build}"
+APP="$OUT/Twofold.app"
 PROFILE="${TWOFOLD_NOTARY_PROFILE:-twofold-notary}"
 
 [ -d "$APP" ] || { echo "No $APP yet. Run scripts/build-app.sh first." >&2; exit 1; }
@@ -24,8 +26,8 @@ if [[ "$SIGNATURE" != *"Authority=Developer ID Application"* ]]; then
 fi
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
-UPLOAD="build/Twofold-notarize.zip"
-ZIP="build/Twofold-$VERSION.zip"
+UPLOAD="$OUT/Twofold-notarize.zip"
+ZIP="$OUT/Twofold-$VERSION.zip"
 trap 'rm -f "$UPLOAD"' EXIT
 
 ditto -c -k --keepParent "$APP" "$UPLOAD"

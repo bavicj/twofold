@@ -15,6 +15,10 @@ struct FileItem: Identifiable, Hashable {
     let size: Int64?
     let modified: Date?
     let kind: String
+    /// Known for items on a server, straight from its listing. For items on this Mac the Info sheet asks.
+    var permissions: Int? = nil
+    var owner: String? = nil
+    var group: String? = nil
 
     var id: URL { url }
 
@@ -69,6 +73,9 @@ extension FileItem {
             modified: entry.modified,
             kind: kind
         )
+        permissions = entry.permissions
+        owner = entry.owner
+        group = entry.group
     }
 
     /// The kind of file a name stands for, judged by its extension alone.

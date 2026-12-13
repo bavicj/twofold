@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import SwiftUI
 
 /// Development aid, compiled into debug builds only:
 ///
@@ -82,7 +83,17 @@ enum DebugSnapshot {
                 app.showFilter()
                 app.left.tab.setFilter(text)
             }
+            if arguments.contains("--tab-numbers") {
+                // Just before the picture: losing the keyboard to another app hides the numbers again.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { app.debugShowTabNumbers() }
+            }
             if arguments.contains("--compare") { app.compareFolders() }
+            // --info <n> selects the first n items of the active pane and shows their details.
+            if let count = value("--info").flatMap({ Int($0) }) {
+                let tab = app.activePane.tab
+                tab.selection = Set(tab.items.prefix(count).map(\.url))
+                app.showInfo()
+            }
             if arguments.contains("--batch-rename") {
                 app.focus(.left)
                 app.left.tab.selection = Set(app.left.tab.items.prefix(5).map(\.url))
@@ -130,6 +141,22 @@ enum DebugSnapshot {
                 }
             }
             RunLoop.main.add(show, forMode: .common)
+        }
+        if arguments.contains("--settings") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                let hosting = NSHostingController(rootView: SettingsView().environment(AppState.shared))
+                let window = NSWindow(contentViewController: hosting)
+                window.title = "Settings"
+                window.styleMask = [.titled, .closable]
+                window.isReleasedWhenClosed = false
+                window.center()
+                window.makeKeyAndOrderFront(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    if let png = capture(window) {
+                        try? png.write(to: URL(fileURLWithPath: (path as NSString).deletingPathExtension + "-settings.png"))
+                    }
+                }
+            }
         }
         if arguments.contains("--editor") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {

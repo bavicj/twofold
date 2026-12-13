@@ -16,11 +16,13 @@ struct OperationError: LocalizedError {
 }
 
 enum FileOps {
-    /// Copies or moves one item into `directory`.
+    /// Copies or moves one item into `directory`. Returns where it ended up,
+    /// or nil when nothing was put there (skipped, or already in place).
     /// `replace` moves the existing item to the Trash first, so nothing is lost for good.
+    @discardableResult
     static func perform(
         _ kind: OperationKind, source: URL, into directory: URL, policy: ConflictPolicy, meter: TransferMeter? = nil
-    ) throws {
+    ) throws -> URL? {
         let fileManager = FileManager.default
         let source = source.standardizedFileURL
         let directory = directory.standardizedFileURL
@@ -32,12 +34,12 @@ enum FileOps {
 
         if sameFolder(source.deletingLastPathComponent(), directory) {
             // Same folder: moving is a no-op, copying makes a duplicate.
-            guard kind == .copy else { return }
+            guard kind == .copy else { return nil }
             target = uniqueURL(for: target)
         } else if fileManager.fileExists(atPath: target.path) {
             switch policy {
             case .skip:
-                return
+                return nil
             case .keepBoth:
                 target = uniqueURL(for: target)
             case .replace:
@@ -53,6 +55,7 @@ enum FileOps {
             case .move: try fileManager.moveItem(at: source, to: destination)
             }
         }
+        return destination
     }
 
     /// "report.pdf" → "report 2.pdf", "report 3.pdf", … until the name is free.
