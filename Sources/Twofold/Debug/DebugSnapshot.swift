@@ -172,6 +172,10 @@ enum DebugSnapshot {
                 func walk(_ menu: NSMenu, _ path: String) {
                     for item in menu.items {
                         let here = path.isEmpty ? item.title : path + " > " + item.title
+                        if item.keyEquivalent.isEmpty, arguments.contains("--all-items"), !item.isSeparatorItem, item.submenu == nil {
+                            // --all-items lists the items without a shortcut too.
+                            lines.append("\t\(here)")
+                        }
                         if !item.keyEquivalent.isEmpty {
                             let flags = item.keyEquivalentModifierMask
                             let keys = (flags.contains(.control) ? "ctrl+" : "") + (flags.contains(.option) ? "opt+" : "")

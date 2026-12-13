@@ -349,7 +349,8 @@ Issues and pull requests are welcome. Please run `swift test` before opening a p
 ## Support
 
 Twofold is free. If it saves you time and you would like to say thanks, you can
-[buy me a coffee on Ko-fi](https://ko-fi.com/twofoldapp).
+[buy me a coffee on Ko-fi](https://ko-fi.com/twofoldapp). The same link is in the app under
+**Help › Support Twofold…**; Twofold never asks by itself.
 
 ## License
 

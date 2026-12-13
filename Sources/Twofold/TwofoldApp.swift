@@ -137,6 +137,15 @@ struct TwofoldApp: App {
                 Button("Switch Pane") { app.focus(app.activeSide.other) }
                 Button("Show Same Folder in Other Pane") { app.openInOtherPane(app.activePane.tab.url) }
             }
+
+            // In place of "Twofold Help", which has no help book to open.
+            CommandGroup(replacing: .help) {
+                Button("Twofold Website") { NSWorkspace.shared.open(Links.website) }
+                Button("Guide and Keyboard Shortcuts") { NSWorkspace.shared.open(Links.guide) }
+                Button("Report a Problem…") { NSWorkspace.shared.open(Links.issues) }
+                Divider()
+                Button("Support Twofold…") { NSWorkspace.shared.open(Links.support) }
+            }
         }
 
         Settings {
@@ -148,4 +157,13 @@ struct TwofoldApp: App {
     private func functionKey(_ code: Int) -> KeyEquivalent {
         KeyEquivalent(Character(UnicodeScalar(code)!))
     }
+}
+
+/// Pages the Help menu opens in the browser.
+enum Links {
+    static let website = URL(string: "https://bavicj.github.io/twofold/")!
+    static let guide = URL(string: "https://github.com/\(UpdateCheck.repository)#readme")!
+    static let issues = URL(string: "https://github.com/\(UpdateCheck.repository)/issues")!
+    /// Where people who want to say thanks can leave a tip.
+    static let support = URL(string: "https://ko-fi.com/twofoldapp")!
 }
