@@ -395,6 +395,18 @@ final class AppState {
         }
     }
 
+    /// Shows work that is not a file action (installing an update) in the progress card.
+    func beginOperation(verb: String, symbol: String, name: String, total: Int) -> FileOperation {
+        let operation = FileOperation(verb: verb, symbol: symbol, total: total)
+        operation.currentName = name
+        operations.append(operation)
+        return operation
+    }
+
+    func endOperation(_ operation: FileOperation) {
+        operations.removeAll { $0.id == operation.id }
+    }
+
     /// Takes a finished operation off the screen and reports what went wrong, if anything.
     private func finish(_ operation: FileOperation, outcome: String) {
         operations.removeAll { $0.id == operation.id }

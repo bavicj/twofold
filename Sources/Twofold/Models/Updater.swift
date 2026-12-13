@@ -1,7 +1,8 @@
 import AppKit
 
-/// Looks for a newer Twofold and offers to download it. The app is never replaced by itself:
-/// "Download" opens the new version's zip in the browser.
+/// Looks for a newer Twofold and offers to install it: download, check, replace this app, start again.
+/// A copy that cannot replace itself (not signed by its developer, or in a folder it may not
+/// change) offers to open the download in the browser instead.
 @MainActor
 enum Updater {
     private enum Keys {
@@ -56,13 +57,108 @@ enum Updater {
                 if manual { Dialogs.info("Twofold is up to date", "Version \(current) is the newest one.") }
                 return
             }
-            switch Dialogs.update(version: latest.version, current: current, notes: latest.notes) {
+            let obstacle = latest.download == nil
+                ? "This release has no download attached."
+                : SelfUpdate.obstacle(for: Bundle.main.bundleURL)
+            switch Dialogs.update(version: latest.version, current: current, notes: latest.notes, obstacle: obstacle) {
+            case .install:
+                install(latest, current: current)
             case .download:
                 NSWorkspace.shared.open(latest.download ?? latest.page)
             case .skip:
                 UserDefaults.standard.set(latest.version, forKey: Keys.skipped)
             case .later:
                 break
+            }
+        }
+    }
+
+    #if DEBUG
+    /// For trying the whole installation without the dialog: `--install-latest`.
+    static func debugInstallLatest() {
+        isChecking = true   // keeps the check at launch from asking in the middle of it
+        Task {
+            guard let current = currentVersion, let latest = try? await UpdateCheck.fetchLatest() else {
+                print("install: no version of this build, or no release found")
+                exit(1)
+            }
+            if let obstacle = SelfUpdate.obstacle(for: Bundle.main.bundleURL) {
+                print("install: cannot update itself: \(obstacle)")
+                exit(1)
+            }
+            print("install: \(current) -> \(latest.version)")
+            install(latest, current: current)
+        }
+    }
+    #endif
+
+    /// Downloads a release, checks it, puts it in this app's place and starts it.
+    private static func install(_ release: Release, current: String) {
+        let app = AppState.shared
+        let me = Bundle.main.bundleURL
+        guard let address = release.download, let team = SelfUpdate.team(of: me),
+              let bundleID = Bundle.main.bundleIdentifier else {
+            NSWorkspace.shared.open(release.download ?? release.page)
+            return
+        }
+        guard app.operations.isEmpty else {
+            Dialogs.error(
+                "Something is still running",
+                "Wait for the running transfers to finish, or cancel them, then choose Check for Updates… again."
+            )
+            return
+        }
+
+        let operation = app.beginOperation(
+            verb: "Updating to", symbol: "arrow.down.app.fill", name: "Twofold \(release.version)", total: 3
+        )
+        Task {
+            let work = FileManager.default.temporaryDirectory
+                .appendingPathComponent("Twofold-update-\(UUID().uuidString)", isDirectory: true)
+            do {
+                try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+                let zip = try await SelfUpdate.download(address, into: work)
+                operation.completed = 1
+                if operation.isCancelled { throw CancelledError() }
+
+                let new = try await Task.detached { () -> URL in
+                    let unpacked = try SelfUpdate.unpack(zip, into: work.appendingPathComponent("unpacked", isDirectory: true))
+                    try SelfUpdate.verify(unpacked, team: team, bundleID: bundleID, newerThan: current)
+                    return unpacked
+                }.value
+                operation.completed = 2
+                // The last point to change one's mind: after the swap the new version is in place.
+                if operation.isCancelled { throw CancelledError() }
+
+                try await Task.detached { try SelfUpdate.swap(me, with: new) }.value
+                operation.completed = 3
+                try? FileManager.default.removeItem(at: work)
+                app.endOperation(operation)
+                #if DEBUG
+                print("install: swapped, starting again")
+                #endif
+                do {
+                    try SelfUpdate.relaunch(me)
+                } catch {
+                    Dialogs.info("Twofold \(release.version) is installed", "Open Twofold again to use it.")
+                }
+                NSApp.terminate(nil)
+            } catch {
+                try? FileManager.default.removeItem(at: work)
+                app.endOperation(operation)
+                #if DEBUG
+                if CommandLine.arguments.contains("--install-latest") {
+                    print("install: failed: \(error.localizedDescription)")
+                    exit(1)
+                }
+                #endif
+                if error is CancelledError { return }
+                let download = Dialogs.offer(
+                    "Twofold \(release.version) could not be installed",
+                    "\(error.localizedDescription)\n\nNothing was changed. You can still download the new version and replace Twofold yourself.",
+                    action: "Download in Browser"
+                )
+                if download { NSWorkspace.shared.open(address) }
             }
         }
     }

@@ -49,7 +49,7 @@ Total Commander) and want only the essentials.
 
 - **Keyboard first.** Type to select, Tab to switch panes, function keys for file actions. See [Keyboard shortcuts](#keyboard-shortcuts).
 - **Session restore.** Open tabs (those on servers included), favourites and the split position are remembered.
-- **Update check.** Once a day at launch, and on request, Twofold asks GitHub whether a newer version exists and offers to download it. See [Updates](#updates).
+- **Updates in one click.** Once a day at launch, and on request, Twofold asks GitHub whether a newer version exists. Install and Relaunch downloads it, checks it, replaces the app and starts it again. See [Updates](#updates).
 - **Light and dark mode.**
 
 ## Install
@@ -99,6 +99,14 @@ opt-in:
 
 ```bash
 swift build && TWOFOLD_SSH_TESTS=1 swift test --filter SSHIntegrationTests
+```
+
+The tests for installing an update check signatures against a Developer ID signed Twofold
+in `build/` or `/Applications`, and are skipped when there is none. One of them downloads
+the latest release from GitHub and installs it over a stand-in app; it is opt-in too:
+
+```bash
+TWOFOLD_NETWORK_TESTS=1 swift test --filter SelfUpdateTests
 ```
 
 ### Permissions
@@ -233,11 +241,21 @@ Twofold looks for a newer version once a day when it starts, and whenever you ch
 
 - The check is one request to GitHub for the newest release of this repository. Nothing
   about you or your Mac is sent, and nothing is kept on disk.
-- When a newer version exists, a dialog shows what changed. **Download** opens the zip in
-  your browser; unzip it and replace Twofold in your Applications folder. Twofold never
-  replaces itself.
+- When a newer version exists, a dialog shows what changed. **Install and Relaunch**
+  downloads the new version, checks it, puts it in the place of the one you are running
+  and starts it again. Versions before 1.0.0 only offer the download.
+- Nothing is replaced unless the download passes every check: it must be Twofold, newer
+  than the version you have, signed with a Developer ID certificate of the same developer
+  team as the copy you are running, unchanged since it was signed, and notarized by Apple.
+  If a check fails, or the swap cannot be finished, the app you have stays as it is.
+- A copy that cannot replace itself offers **Download** instead, which opens the zip in
+  your browser. That is the case for a build without a Developer ID signature, a copy in a
+  folder you may not change, and a copy macOS runs from a temporary place because it was
+  never moved out of the Downloads folder.
+- An update waits for running transfers: finish or cancel them first.
 - **Skip This Version** stops the daily check from mentioning that version again.
 - A fork that publishes its own releases changes `repository` in `Services/UpdateCheck.swift`.
+  Its copies then update only to builds signed by the fork's own team.
 
 ## Comparing two folders
 
@@ -299,7 +317,7 @@ Dragging between panes moves on the same volume or the same server and copies ev
 | `Sources/Twofold/Services` | Copy/move logic, undo, permissions, folder comparison, batch rename, archives, the update check, terminal and editor apps, dialogs, the SFTP and FTP clients, Keychain |
 | `Sources/Twofold/Views` | Sidebar, panes, the file table (an `NSTableView`), the sheets (connection, compare, rename, info) and Settings |
 | `Sources/Twofold/Debug` | Debug-only window snapshot |
-| `Tests/TwofoldTests` | Tests for file operations, undo, permissions, navigation, the server clients, comparing, renaming, archives and the update check |
+| `Tests/TwofoldTests` | Tests for file operations, undo, permissions, navigation, the server clients, comparing, renaming, archives, the update check and installing an update |
 | `scripts/build-app.sh` | Builds and signs `build/Twofold.app` |
 | `scripts/notarize.sh` | Notarizes a Developer ID build and zips it for sending |
 | `scripts/release.sh` | Publishes the notarized zip as a GitHub release |

@@ -2,41 +2,41 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key>
-    <string>Twofold</string>
-    <key>CFBundleDisplayName</key>
-    <string>Twofold</string>
-    <key>CFBundleIdentifier</key>
-    <string>app.twofold.Twofold</string>
-    <key>CFBundleExecutable</key>
-    <string>Twofold</string>
-    <key>CFBundleIconFile</key>
-    <string>AppIcon</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>0.5.0</string>
-    <key>CFBundleVersion</key>
-    <string>5</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
-    <key>LSApplicationCategoryType</key>
-    <string>public.app-category.utilities</string>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-    <key>NSPrincipalClass</key>
-    <string>NSApplication</string>
-    <key>NSDesktopFolderUsageDescription</key>
-    <string>Twofold shows and manages the files in your Desktop folder.</string>
-    <key>NSDocumentsFolderUsageDescription</key>
-    <string>Twofold shows and manages the files in your Documents folder.</string>
-    <key>NSDownloadsFolderUsageDescription</key>
-    <string>Twofold shows and manages the files in your Downloads folder.</string>
-    <key>NSRemovableVolumesUsageDescription</key>
-    <string>Twofold shows and manages the files on removable volumes.</string>
-    <key>NSNetworkVolumesUsageDescription</key>
-    <string>Twofold shows and manages the files on network volumes.</string>
-    <key>NSAppleEventsUsageDescription</key>
-    <string>Twofold asks iTerm to open a window when you choose Open in Terminal for a folder on a server.</string>
+	<key>CFBundleDisplayName</key>
+	<string>Twofold</string>
+	<key>CFBundleExecutable</key>
+	<string>Twofold</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>app.twofold.Twofold</string>
+	<key>CFBundleName</key>
+	<string>Twofold</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>6</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Twofold asks iTerm to open a window when you choose Open in Terminal for a folder on a server.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Twofold shows and manages the files in your Desktop folder.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Twofold shows and manages the files in your Documents folder.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Twofold shows and manages the files in your Downloads folder.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Twofold shows and manages the files on network volumes.</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Twofold shows and manages the files on removable volumes.</string>
 </dict>
 </plist>

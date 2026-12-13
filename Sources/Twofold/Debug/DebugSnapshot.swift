@@ -136,7 +136,8 @@ enum DebugSnapshot {
                 MainActor.assumeIsolated {
                     _ = Dialogs.update(
                         version: "0.5.0", current: "0.4.0",
-                        notes: "New in this version\n\n• Search through subfolders\n• Faster listing of large server folders\n• Fixes for renaming on FTP servers"
+                        notes: "New in this version\n\n• Search through subfolders\n• Faster listing of large server folders\n• Fixes for renaming on FTP servers",
+                        obstacle: arguments.contains("--cannot-install") ? "Twofold may not change the folder it is in (/Applications)." : nil
                     )
                 }
             }

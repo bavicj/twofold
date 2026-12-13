@@ -52,16 +52,23 @@ enum Dialogs {
     }
 
     enum UpdateChoice {
-        case download, later, skip
+        case install, download, later, skip
     }
 
-    /// Tells about a newer version, with what changed in it.
-    static func update(version: String, current: String, notes: String) -> UpdateChoice {
+    /// Tells about a newer version, with what changed in it. `obstacle` says why this copy
+    /// cannot replace itself; nil offers to install the new version right away.
+    static func update(version: String, current: String, notes: String, obstacle: String?) -> UpdateChoice {
         let alert = NSAlert()
         alert.messageText = "Twofold \(version) is available"
-        alert.informativeText = "You have version \(current). Download opens the new version in your browser; "
-            + "unzip it and replace Twofold in your Applications folder."
-        alert.addButton(withTitle: "Download")
+        if let obstacle {
+            alert.informativeText = "You have version \(current). Download opens the new version in your browser; "
+                + "unzip it and replace Twofold in your Applications folder.\n\nThis copy cannot update itself: \(obstacle)"
+            alert.addButton(withTitle: "Download")
+        } else {
+            alert.informativeText = "You have version \(current). Twofold downloads the new version, checks that it comes "
+                + "from the same developer and is notarized by Apple, replaces itself and starts again."
+            alert.addButton(withTitle: "Install and Relaunch")
+        }
         alert.addButton(withTitle: "Later")
         alert.addButton(withTitle: "Skip This Version")
 
@@ -79,10 +86,21 @@ enum Dialogs {
         }
         NSApp.activate(ignoringOtherApps: true)
         switch alert.runModal() {
-        case .alertFirstButtonReturn: return .download
+        case .alertFirstButtonReturn: return obstacle == nil ? .install : .download
         case .alertThirdButtonReturn: return .skip
         default: return .later
         }
+    }
+
+    /// Reports a problem and offers one way out. Returns true when that was chosen.
+    static func offer(_ title: String, _ detail: String, action: String) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: action)
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     /// Asks how to handle names that already exist at the destination. Nil means cancel.

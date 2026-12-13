@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Updater.checkAtLaunch()
         #if DEBUG
         DebugSnapshot.runIfRequested()
+        if CommandLine.arguments.contains("--install-latest") { Updater.debugInstallLatest() }
         #endif
     }
 
