@@ -2,6 +2,8 @@
 
 **A small, fast, native dual-pane file manager for macOS.**
 
+**[Website](https://bavicj.github.io/twofold/)** · **[Download the latest version](https://github.com/bavicj/twofold/releases/latest)**
+
 Twofold puts two folders side by side, each with its own tabs, and lets you copy and
 move files between them with a single key. The folders can be on your Mac or on an SFTP
 or FTP server. It is written in Swift (SwiftUI + AppKit), has no third-party
@@ -317,6 +319,7 @@ Dragging between panes moves on the same volume or the same server and copies ev
 | `Sources/Twofold/Services` | Copy/move logic, undo, permissions, folder comparison, batch rename, archives, the update check, terminal and editor apps, dialogs, the SFTP and FTP clients, Keychain |
 | `Sources/Twofold/Views` | Sidebar, panes, the file table (an `NSTableView`), the sheets (connection, compare, rename, info) and Settings |
 | `Sources/Twofold/Debug` | Debug-only window snapshot |
+| `docs` | The website (`index.html`, served by GitHub Pages) and the screenshots |
 | `Tests/TwofoldTests` | Tests for file operations, undo, permissions, navigation, the server clients, comparing, renaming, archives, the update check and installing an update |
 | `scripts/build-app.sh` | Builds and signs `build/Twofold.app` |
 | `scripts/notarize.sh` | Notarizes a Developer ID build and zips it for sending |

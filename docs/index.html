@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twofold: a dual-pane file manager for macOS</title>
+<meta name="description" content="Twofold is a small, fast, native dual-pane file manager for macOS. Two folders side by side, with tabs, on your Mac or on an SFTP or FTP server. Free and open source.">
+<meta property="og:title" content="Twofold: a dual-pane file manager for macOS">
+<meta property="og:description" content="Two folders side by side, with tabs, on your Mac or on an SFTP or FTP server. Small, native, free and open source.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://bavicj.github.io/twofold/">
+<meta property="og:image" content="https://bavicj.github.io/twofold/screenshot-light.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f7f8fb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d0f14" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/png" href="icon.png">
+<style>
+  :root {
+    --bg: #f7f8fb;
+    --surface: #ffffff;
+    --text: #12151c;
+    --muted: #5b6372;
+    --line: rgba(18, 21, 28, 0.09);
+    --accent: #2473ea;
+    --accent-strong: #1a62d1;
+    --accent-soft: rgba(36, 115, 234, 0.10);
+    --glow: rgba(64, 150, 255, 0.28);
+    --key: #ffffff;
+    --key-edge: rgba(18, 21, 28, 0.16);
+    --shadow: 0 30px 70px -28px rgba(20, 40, 90, 0.38);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d0f14;
+      --surface: #161920;
+      --text: #f1f3f7;
+      --muted: #9aa3b2;
+      --line: rgba(255, 255, 255, 0.09);
+      --accent: #4c95ff;
+      --accent-strong: #6aa7ff;
+      --accent-soft: rgba(76, 149, 255, 0.14);
+      --glow: rgba(52, 120, 246, 0.30);
+      --key: #1e222b;
+      --key-edge: rgba(255, 255, 255, 0.16);
+      --shadow: 0 30px 80px -24px rgba(0, 0, 0, 0.75);
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 17px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  img { max-width: 100%; height: auto; display: block; }
+  .wrap { width: min(1080px, 100% - 48px); margin-inline: auto; }
+
+  /* Top bar */
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 20px 0;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 18px; color: var(--text); letter-spacing: -0.01em; }
+  .brand:hover { text-decoration: none; }
+  .brand img { width: 32px; height: 32px; }
+  nav { display: flex; gap: 26px; font-size: 15px; }
+  nav a { color: var(--muted); }
+  nav a:hover { color: var(--text); text-decoration: none; }
+
+  /* Hero */
+  .hero { position: relative; text-align: center; padding: 56px 0 0; }
+  .hero::before {
+    content: ""; position: absolute; z-index: -1;
+    left: 50%; top: -120px; width: 900px; height: 620px; transform: translateX(-50%);
+    background: radial-gradient(closest-side, var(--glow), transparent 72%);
+    pointer-events: none;
+  }
+  .hero .icon { width: 112px; height: 112px; margin: 0 auto 18px; }
+  h1 {
+    margin: 0; font-size: clamp(42px, 7vw, 72px); line-height: 1.04;
+    letter-spacing: -0.035em; font-weight: 750;
+  }
+  h1 span { color: var(--accent); }
+  .lead {
+    margin: 22px auto 0; max-width: 620px;
+    font-size: clamp(18px, 2.2vw, 21px); color: var(--muted);
+  }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 34px; }
+  .button {
+    display: inline-flex; align-items: center; gap: 9px;
+    padding: 13px 24px; border-radius: 999px;
+    font-size: 17px; font-weight: 600; line-height: 1.2;
+    transition: transform .15s ease, background-color .15s ease, box-shadow .15s ease;
+  }
+  .button:hover { text-decoration: none; transform: translateY(-1px); }
+  .button.primary {
+    background: var(--accent); color: #fff;
+    box-shadow: 0 10px 24px -10px var(--accent);
+  }
+  .button.primary:hover { background: var(--accent-strong); }
+  @media (prefers-color-scheme: dark) {
+    .button.primary { color: #08101f; }
+  }
+  .button.secondary { color: var(--text); border: 1px solid var(--line); background: var(--surface); }
+  .button svg { width: 18px; height: 18px; flex: none; }
+  .fineprint { margin-top: 16px; font-size: 14px; color: var(--muted); }
+
+  .shot { margin: 56px auto 0; width: 100%; max-width: 1000px; filter: drop-shadow(var(--shadow)); }
+
+  /* Sections */
+  section { padding: 96px 0 0; }
+  h2 {
+    margin: 0 0 12px; text-align: center;
+    font-size: clamp(28px, 4vw, 38px); line-height: 1.15; letter-spacing: -0.025em; font-weight: 700;
+  }
+  .sub { margin: 0 auto 44px; max-width: 560px; text-align: center; color: var(--muted); }
+
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+    padding: 26px 24px 24px;
+  }
+  .card .glyph {
+    width: 40px; height: 40px; border-radius: 11px; margin-bottom: 16px;
+    display: grid; place-items: center;
+    background: var(--accent-soft); color: var(--accent);
+  }
+  .card .glyph svg { width: 22px; height: 22px; }
+  .card h3 { margin: 0 0 6px; font-size: 18px; letter-spacing: -0.01em; }
+  .card p { margin: 0; font-size: 15.5px; color: var(--muted); }
+
+  /* Keys */
+  .keys { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+  .key {
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    padding: 20px 8px 16px; border-radius: 16px;
+    background: var(--surface); border: 1px solid var(--line);
+    font-size: 14.5px; color: var(--muted); text-align: center;
+  }
+  kbd {
+    display: inline-block; min-width: 46px; padding: 7px 11px; border-radius: 9px;
+    background: var(--key); border: 1px solid var(--key-edge); border-bottom-width: 3px;
+    font: 600 16px/1.2 ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+    color: var(--text);
+  }
+
+  /* Facts */
+  .facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 28px; text-align: center; }
+  .fact strong { display: block; font-size: clamp(23px, 6vw, 30px); letter-spacing: -0.02em; line-height: 1.2; white-space: nowrap; }
+  .fact span { display: block; margin-top: 6px; font-size: 15px; color: var(--muted); }
+
+  /* Closing */
+  .closing {
+    margin-top: 96px; padding: 56px 24px; border-radius: 28px; text-align: center;
+    background: linear-gradient(180deg, var(--accent-soft), transparent);
+    border: 1px solid var(--line);
+  }
+  .closing h2 { margin-bottom: 8px; }
+  .closing p { margin: 0 auto; max-width: 520px; color: var(--muted); }
+
+  footer {
+    display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between;
+    padding: 40px 0 48px; font-size: 14px; color: var(--muted);
+  }
+  footer a { color: var(--muted); }
+  footer a:hover { color: var(--text); }
+
+  @media (max-width: 860px) {
+    .grid { grid-template-columns: repeat(2, 1fr); }
+    .keys { grid-template-columns: repeat(3, 1fr); }
+    .facts { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media (max-width: 560px) {
+    body { font-size: 16px; }
+    .wrap { width: calc(100% - 36px); }
+    nav { gap: 18px; }
+    .hero { padding-top: 32px; }
+    .hero .icon { width: 92px; height: 92px; }
+    .shot { margin-top: 40px; }
+    section { padding-top: 72px; }
+    .grid { grid-template-columns: 1fr; }
+    .keys { grid-template-columns: repeat(2, 1fr); }
+    .closing { margin-top: 72px; padding: 40px 18px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .button { transition: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <a class="brand" href="./"><img src="icon.png" alt="" width="32" height="32">Twofold</a>
+    <nav>
+      <a href="#features">Features</a>
+      <a href="#keyboard">Keyboard</a>
+      <a href="https://github.com/bavicj/twofold">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <img class="icon" src="icon.png" alt="Twofold icon" width="112" height="112">
+      <h1>Two folders,<br><span>side by side.</span></h1>
+      <p class="lead">Twofold is a small, fast, native dual-pane file manager for macOS. Copy and move files between two folders with a single key, on your Mac or on an SFTP or FTP server.</p>
+      <div class="actions">
+        <a class="button primary" id="download" href="https://github.com/bavicj/twofold/releases/latest">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>
+          <span id="download-label">Download for Mac</span>
+        </a>
+        <a class="button secondary" href="https://github.com/bavicj/twofold">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.46-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.56-1.11-4.56-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.56 9.56 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg>
+          View on GitHub
+        </a>
+      </div>
+      <p class="fineprint">Free and open source · macOS 14 or later · Apple silicon · signed and notarized</p>
+
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="screenshot-dark.png">
+        <img class="shot" src="screenshot-light.png" width="2560" height="1520" alt="Twofold window: a folder on this Mac in the left pane, the same site on an SFTP server in the right pane, a sidebar with favourites and saved servers, and a copy in progress">
+      </picture>
+    </div>
+
+    <section id="features">
+      <h2>Only the essentials, done well</h2>
+      <p class="sub">For people who like the two-pane way of working and want an app that stays out of the way.</p>
+      <div class="grid">
+        <div class="card">
+          <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/></svg></div>
+          <h3>Two panes with tabs</h3>
+          <p>Each pane has its own tabs, and each tab keeps its history, sort order and selection. Copy across with F5, move with F6, or drag and drop.</p>
+        </div>
+        <div class="card">
+          <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.6 2.5 3.9 5.5 3.9 9S14.6 18.5 12 21c-2.6-2.5-3.9-5.5-3.9-9S9.4 5.5 12 3Z"/></svg></div>
+          <h3>Servers like folders</h3>
+          <p>An SFTP or FTP server opens in a pane like any other folder. Copy between your Mac and a server, or straight between two servers.</p>
+        </div>
+        <div class="card">
+          <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></svg></div>
+          <h3>Edit files on the server</h3>
+          <p>Open a file from a server in your own editor. Every save is sent back, so it feels like editing a local file.</p>
+        </div>
+        <div class="card">
+          <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h13"/><path d="m14 5 3 3-3 3"/><path d="M20 16H7"/><path d="m10 13-3 3 3 3"/></svg></div>
+          <h3>Compare folders</h3>
+          <p>See what differs between the two panes, through all subfolders, then copy the differences one way or both.</p>
+        </div>
+        <div class="card">
+          <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h13"/><path d="M19 10v6"/><path d="M17.5 10h3"/><path d="M17.5 16h3"/></svg></div>
+          <h3>Rename many at once</h3>
+          <p>Replace text, add text or number a whole selection, with a preview of every new name before anything changes.</p>
+        </div>
+        <div class="card">
+          <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5 4 9l4 4"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></div>
+          <h3>Undo that works on files</h3>
+          <p>⌘Z takes back the last rename, move, copy or move to the Trash, on your Mac and on servers. It never overwrites anything.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="keyboard">
+      <h2>Made for the keyboard</h2>
+      <p class="sub">Type to select, press Tab to change panes, and use the function keys for everything you do with files.</p>
+      <div class="keys">
+        <div class="key"><kbd>Tab</kbd>Switch panes</div>
+        <div class="key"><kbd>F5</kbd>Copy across</div>
+        <div class="key"><kbd>F6</kbd>Move across</div>
+        <div class="key"><kbd>F2</kbd>Rename</div>
+        <div class="key"><kbd>F4</kbd>Edit in your editor</div>
+        <div class="key"><kbd>Space</kbd>Quick Look</div>
+        <div class="key"><kbd>⌘F</kbd>Filter by name</div>
+        <div class="key"><kbd>⌘I</kbd>Info and permissions</div>
+        <div class="key"><kbd>⌘Z</kbd>Undo</div>
+        <div class="key"><kbd>⌘1–9</kbd>Jump to a tab</div>
+      </div>
+    </section>
+
+    <section>
+      <div class="facts">
+        <div class="fact"><strong>Under 4 MB</strong><span>The whole app, written in Swift</span></div>
+        <div class="fact"><strong>0</strong><span>Third-party dependencies</span></div>
+        <div class="fact"><strong>1 click</strong><span>To install an update</span></div>
+        <div class="fact"><strong>MIT</strong><span>Free and open source</span></div>
+      </div>
+    </section>
+
+    <div class="closing">
+      <h2>Try Twofold</h2>
+      <p>Download the zip, unzip it and drag Twofold into your Applications folder. From then on it keeps itself up to date.</p>
+      <div class="actions">
+        <a class="button primary" id="download-2" href="https://github.com/bavicj/twofold/releases/latest">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>
+          <span id="download-label-2">Download for Mac</span>
+        </a>
+        <a class="button secondary" href="https://github.com/bavicj/twofold#readme">Read the guide</a>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <span>Twofold is released under the <a href="https://github.com/bavicj/twofold/blob/main/LICENSE">MIT License</a>.</span>
+    <span><a href="https://github.com/bavicj/twofold/releases">Releases</a> · <a href="https://github.com/bavicj/twofold/issues">Report a problem</a></span>
+  </footer>
+</div>
+
+<script>
+  // Point the buttons straight at the newest zip and show its version.
+  // Without this (no script, or GitHub not answering) they open the releases page.
+  fetch("https://api.github.com/repos/bavicj/twofold/releases/latest", { headers: { Accept: "application/vnd.github+json" } })
+    .then(function (answer) { return answer.ok ? answer.json() : null; })
+    .then(function (release) {
+      if (!release) return;
+      var version = String(release.tag_name || "").replace(/^v/, "");
+      var zip = (release.assets || []).filter(function (asset) {
+        return /\.zip$/.test(asset.name) &&
+          asset.browser_download_url.indexOf("https://github.com/bavicj/twofold/releases/download/") === 0;
+      })[0];
+      if (!zip || !/^\d+(\.\d+)*$/.test(version)) return;
+      ["download", "download-2"].forEach(function (id) { document.getElementById(id).href = zip.browser_download_url; });
+      ["download-label", "download-label-2"].forEach(function (id) {
+        document.getElementById(id).textContent = "Download Twofold " + version;
+      });
+    })
+    .catch(function () {});
+</script>
+</body>
+</html>
